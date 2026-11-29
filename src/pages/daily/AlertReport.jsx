@@ -195,6 +195,171 @@ const parseTemplateDateTime = (value) => {
 }
 
 
+// VSS05_VEHICLE_TIMELINE_V1
+const TL_CENTERS={1:['นราธิวาส','#2563eb'],2:['ปัตตานี','#9333ea'],4:['หาดใหญ่','#c2410c'],7:['ตากใบ','#15803d'],8:['สุไหง-โกลก','#be185d'],9:['เบตง','#0e7490']}
+const TL_PROVINCES='กรุงเทพมหานคร กรุงเทพ กทม กระบี่ กาญจนบุรี กาฬสินธุ์ กำแพงเพชร ขอนแก่น จันทบุรี ฉะเชิงเทรา ชลบุรี ชัยนาท ชัยภูมิ ชุมพร เชียงราย เชียงใหม่ ตรัง ตราด ตาก นครนายก นครปฐม นครพนม นครราชสีมา นครศรีธรรมราช นครสวรรค์ นนทบุรี นราธิวาส น่าน บึงกาฬ บุรีรัมย์ ปทุมธานี ประจวบคีรีขันธ์ ปราจีนบุรี ปัตตานี พระนครศรีอยุธยา พะเยา พังงา พัทลุง พิจิตร พิษณุโลก เพชรบุรี เพชรบูรณ์ แพร่ ภูเก็ต มหาสารคาม มุกดาหาร แม่ฮ่องสอน ยโสธร ยะลา ร้อยเอ็ด ระนอง ระยอง ราชบุรี ลพบุรี ลำปาง ลำพูน เลย ศรีสะเกษ สกลนคร สงขลา สตูล สมุทรปราการ สมุทรสงคราม สมุทรสาคร สระแก้ว สระบุรี สิงห์บุรี สุโขทัย สุพรรณบุรี สุราษฎร์ธานี สุรินทร์ หนองคาย หนองบัวลำภู อ่างทอง อำนาจเจริญ อุดรธานี อุตรดิตถ์ อุทัยธานี อุบลราชธานี'.split(' ').sort((a,b)=>b.length-a.length)
+const tlNorm=s=>String(s??'').normalize('NFKC').replace(/[๐-๙]/g,c=>String('๐๑๒๓๔๕๖๗๘๙'.indexOf(c))).replace(/[\s\u200b-\u200d\ufeff.]/g,'').toUpperCase()
+const tlProv=s=>{const p=tlNorm(String(s??'').trim().replace(/^(จังหวัด|จ\.)\s*/,''));return ['กรุงเทพ','กทม','กรุงเทพมหานคร'].includes(p)?'กรุงเทพมหานคร':p}
+function tlPlate(item){
+  let plate=tlNorm(item.plate),prov=tlProv(item.prov)
+  const suffix=TL_PROVINCES.find(p=>plate.endsWith(p)&&/\d$/.test(plate.slice(0,-p.length)))
+  if(suffix){const inferred=tlProv(suffix);if(prov&&prov!==inferred)return null;prov=inferred;plate=plate.slice(0,-suffix.length)}
+  if(!plate||!prov||!TL_PROVINCES.some(p=>tlProv(p)===prov))return null
+  return {plate,prov,key:plate+'|'+prov}
+}
+const tlDateOk=s=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(s||''))return false;const d=new Date(s+'T00:00:00Z');return Number.isFinite(+d)&&d.toISOString().slice(0,10)===s}
+const tlToday=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Bangkok'})
+const tlThaiDate=s=>{const [y,m,d]=s.split('-');return `${d}/${m}/${Number(y)+543}`}
+const tlTime=s=>{const m=String(s||'').match(/^(\d{1,2})[:.](\d{2})(?::(\d{2}))?$/);return m&&+m[1]<24&&+m[2]<60&&+(m[3]||0)<60?`${m[1].padStart(2,'0')}:${m[2]}${m[3]?':'+m[3]:''}`:''}
+function tlGroup(records,start,end,scope){
+  const groups=new Map();let skipped=0
+  records.forEach((rec,ri)=>{
+    const center=Number(rec.center_id);if(!TL_CENTERS[center]||(scope!==10&&scope!==center))return
+    const items=Array.isArray(rec.payload?.lpr)?rec.payload.lpr:[]
+    items.forEach((item,ii)=>{
+      const hits=(Array.isArray(item.s)?item.s:[]).filter(x=>tlDateOk(x?.d)&&x.d>=start&&x.d<=end)
+      if(!hits.length)return
+      const id=tlPlate(item)
+      if(!id){skipped+=hits.length;return}
+      if(!groups.has(id.key))groups.set(id.key,{...id,events:[]})
+      const g=groups.get(id.key)
+      for(const h of hits)g.events.push({d:h.d,t:tlTime(h.t),place:String(h.place||'ไม่ระบุ'),center,arrest:String(item.arrest||'ไม่ระบุ'),owner:String(item.owner||''),type:String(item.type||''),image:typeof item.image_path==='string'&&item.image_path.startsWith(`${center}/${rec.report_date}/`)?item.image_path:'',source:ri*100000+ii})
+    })
+  })
+  const cars=[...groups.values()];for(const g of cars){g.events.sort((a,b)=>a.d.localeCompare(b.d)||(a.t||'99:99').localeCompare(b.t||'99:99')||a.source-b.source);g.images=[...new Set(g.events.map(e=>e.image).filter(Boolean))]}
+  cars.sort((a,b)=>b.events.length-a.events.length||a.key.localeCompare(b.key,'th'))
+  return {cars,skipped}
+}
+// VSS05_VEHICLE_TIMELINE_V2_LAYOUT
+// VSS05_VEHICLE_TIMELINE_V3_FIXED_BOX
+function tlCanvas(car,page,range,headers,logo){
+  const canvas=document.createElement('canvas');canvas.width=1800
+  const ctx=canvas.getContext('2d'),W=1800,X=48,COLS=6,G=48,CW=(W-2*X-(COLS-1)*G)/COLS,top=364
+  const font=(size,weight=500)=>{ctx.font=`${weight} ${size}px "Noto Sans Thai", Tahoma, sans-serif`}
+  const text=(value,x,y,size=24,color='#162840',weight=500,align='left')=>{font(size,weight);ctx.fillStyle=color;ctx.textAlign=align;ctx.fillText(String(value??''),x,y)}
+  const fit=(v,x,y,w,size,color,weight=700,align='left')=>{v=String(v??'');font(size,weight);while(size>12&&ctx.measureText(v).width>w)font(--size,weight);ctx.fillStyle=color;ctx.textAlign=align;ctx.fillText(v,x,y,w)}
+  const box=(x,y,w,h,color,stroke,r=12)=>{ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=color;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1.5;ctx.stroke()}}
+  const graphemes=value=>typeof Intl.Segmenter==='function'?[...new Intl.Segmenter('th',{granularity:'grapheme'}).segment(String(value))].map(x=>x.segment):Array.from(String(value))
+  const lines=(value,width,size,weight=500)=>{
+    font(size,weight);const out=[];let line='';
+    const raw=String(value??'').replace(/\s+/g,' ').trim()||'—';
+    const tokens=typeof Intl.Segmenter==='function'?[...new Intl.Segmenter('th',{granularity:'word'}).segment(raw)].map(x=>x.segment):raw.split(/(\s+)/);
+    for(const token of tokens){
+      if(line&&ctx.measureText(line+token).width>width){out.push(line.trimEnd());line=''}
+      if(ctx.measureText(token).width<=width){line+=line?token:token.trimStart();continue}
+      for(const c of graphemes(token)){if(line&&ctx.measureText(line+c).width>width){out.push(line.trimEnd());line=''}line+=c}
+    }
+    if(line.trim())out.push(line.trimEnd());return out.length?out:['—']
+  }
+  // Fixed two-line areas; both fields shrink before truncating extreme text.
+  const twoLineBlock=(value,maxSize=20)=>{
+    for(let size=maxSize;size>=11;size--){const ls=lines(value,CW-24,size,600);if(ls.length<=2)return {ls,size,shortened:false}}
+    const ls=lines(value,CW-24,11,600).slice(0,2);font(11,600);const chars=graphemes(ls[ls.length-1]);while(chars.length&&ctx.measureText(chars.join('')+'…').width>CW-24)chars.pop();ls[ls.length-1]=chars.join('')+'…';return {ls,size:11,shortened:true}
+  }
+  const events=car.events,blocks=events.map(e=>({place:twoLineBlock(e.place,20),arrest:twoLineBlock(e.arrest,20)}))
+  const CH=234,rows=Math.max(1,Math.ceil(events.length/COLS)),H=top+rows*CH+(rows-1)*G+76
+  // Guard against allocating an image larger than typical browser canvas limits.
+  if(H>16000||W*H>28000000)throw new Error('รายงานหน้าเดียวมีขนาดภาพใหญ่เกินขีดจำกัด กรุณาเลือกช่วงวันที่สั้นลง')
+  canvas.height=H;ctx.fillStyle='#ffffff';ctx.fillRect(0,0,W,H)
+  ctx.fillStyle='#102343';ctx.fillRect(0,0,W,174);ctx.fillStyle='#80162e';ctx.fillRect(0,174,W,7)
+  let hx=48;if(logo){const r=Math.min(130/logo.width,130/logo.height);ctx.drawImage(logo,48+(130-logo.width*r)/2,20+(130-logo.height*r)/2,logo.width*r,logo.height*r);hx=200}
+  fit(headers[0],hx,46,W-hx-48,30,'#e4ebf7');fit(headers[1],hx,107,W-hx-48,54,'#ffffff',800);fit(headers[2],hx,150,W-hx-48,24,'#b8c9e1')
+  box(X,195,W-2*X,113,'#f1f4f8','#d6dce6');fit(`${car.plate} ${car.prov}`,70,246,840,40,'#80162e',800);text(`${tlThaiDate(range.start)} – ${tlThaiDate(range.end)}`,70,283,25)
+  const metrics=[[events.length,'ครั้งที่พบ'],[new Set(events.map(e=>e.d)).size,'วันที่พบ'],[new Set(events.map(e=>e.center)).size,'ศูนย์']];metrics.forEach(([n,l],i)=>{const x=1060+i*260;text(n,x,246,40,'#80162e',800,'center');text(l,x,281,23,'#43546a',500,'center')})
+  let lx=X;for(const id of [1,2,4,7,8,9]){const [name,color]=TL_CENTERS[id];ctx.beginPath();ctx.arc(lx+8,333,7,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();text(name,lx+21,340,20,color,700);font(20,700);lx+=ctx.measureText(name).width+54}
+  const pos=i=>{const row=Math.floor(i/COLS),col=i%COLS;return {x:X+(row%2?COLS-1-col:col)*(CW+G),y:top+row*(CH+G),row}}
+  // Pale capsule, colored circular arrow at destination end, like monthly report.
+  const arrow=(x1,y1,x2,y2,color)=>{
+    const a=Math.atan2(y2-y1,x2-x1),length=Math.hypot(x2-x1,y2-y1),r=11;
+    ctx.save();ctx.translate(x1,y1);ctx.rotate(a);
+    box(0,-13,length,26,color+'20',null,13);
+    ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(5,0);ctx.lineTo(length-r,0);ctx.stroke();
+    ctx.beginPath();ctx.arc(length-r,0,r,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();
+    ctx.strokeStyle='#ffffff';ctx.lineWidth=2.2;ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(length-r-6,0);ctx.lineTo(length-r+5,0);ctx.moveTo(length-r+1,-4);ctx.lineTo(length-r+5,0);ctx.lineTo(length-r+1,4);ctx.stroke();ctx.restore()
+  }
+  events.forEach((e,i)=>{
+    const {x,y,row}=pos(i),[name,color]=TL_CENTERS[e.center],b=blocks[i],mid=x+CW/2;
+    box(x,y,CW,CH,'#f7f8fb','#d9dfe8');box(x,y,CW,CH,color+'12');box(x,y,CW,38,color,null,9);
+    const label=`${i+1}  ${name}`;font(19,700);const labelW=Math.min(CW-24,ctx.measureText(label).width+12);const labelX=mid-labelW/2;ctx.beginPath();ctx.arc(labelX+11,y+19,11,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();fit(String(i+1),labelX+11,y+24,20,13,color,800,'center');fit(name,labelX+29,y+26,CW-45,20,'#ffffff',800);
+    fit(tlThaiDate(e.d),mid,y+68,CW-20,24,'#162840',800,'center');fit(e.t?e.t+' น.':'ไม่ระบุเวลา',mid,y+91,CW-20,18,'#65748a',500,'center');
+    b.place.ls.forEach((l,j)=>fit(l,mid,y+116+j*24,CW-24,b.place.size,'#26374c',600,'center'));
+    ctx.strokeStyle='#d9dfe8';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x+12,y+148);ctx.lineTo(x+CW-12,y+148);ctx.stroke();
+    // Fixed baselines: two lines for checkpoint and two for operation result.
+    fit('ผลการจับกุม / ปฏิบัติงาน',mid,y+166,CW-24,15,'#65748a',600,'center');
+    b.arrest.ls.forEach((l,j)=>fit(l,mid,y+190+j*27,CW-24,b.arrest.size,'#80162e',600,'center'));
+    if(i+1<events.length){const q=pos(i+1),dest=TL_CENTERS[events[i+1].center][1];if(q.row!==row)arrow(mid,y+CH+4,q.x+CW/2,q.y-4,dest);else if(row%2===0)arrow(x+CW+4,y+CH/2,q.x-4,q.y+CH/2,dest);else arrow(x-4,y+CH/2,q.x+CW+4,q.y+CH/2,dest)}
+  })
+  const note='ข้อมูลตามรายงานต้นฉบับ • ข้อความสีแดง: ผลการจับกุม / ปฏิบัติงาน'+(blocks.some(b=>b.place.shortened||b.arrest.shortened)?' • ข้อความที่ยาวมากแสดงแบบย่อ (…)':'');
+  fit(note,X,H-28,W-2*X-190,20,'#65748a',500);text('หน้า 1 / 1',W-X,H-28,22,'#65748a',600,'right');return canvas
+}
+const tlBlob=cv=>new Promise((resolve,reject)=>cv.toBlob(b=>b?resolve(b):reject(new Error('สร้าง PNG ไม่สำเร็จ')),'image/png'))
+function tlDownload(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
+function tlRead(key,fallback){try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}}
+function tlStore(key,val){try{localStorage.setItem(key,JSON.stringify(val));return true}catch{return false}}
+const tlCrcTable=Uint32Array.from({length:256},(_,n)=>{
+  for(let i=0;i<8;i++) n=(n&1)?(0xedb88320^(n>>>1)):(n>>>1);
+  return n>>>0;
+});
+function tlCrc32(bytes){
+  let c=0xffffffff;
+  for(const b of bytes)c=tlCrcTable[(c^b)&255]^(c>>>8);
+  return (c^0xffffffff)>>>0;
+}
+function tlZipWriter(){
+  const parts=[],directory=[];let offset=0,dirSize=0,count=0;
+  const now=new Date(), dt=((Math.max(1980,Math.min(2107,now.getFullYear()))-1980)<<9)|((now.getMonth()+1)<<5)|now.getDate();
+  const tm=(now.getHours()<<11)|(now.getMinutes()<<5)|(now.getSeconds()>>1);
+  const head=n=>{const bytes=new Uint8Array(n);return [bytes,new DataView(bytes.buffer)];};
+  return {
+    async add(name,blob){
+      if(!blob||!blob.size)throw new Error('ไม่สามารถสร้างภาพ PNG ได้');
+      if(count>=65535||offset+blob.size>512*1024*1024)throw new Error('ไฟล์ ZIP มีขนาดใหญ่เกิน 512 MB กรุณาเลือกช่วงวันที่สั้นลง');
+      const filename=new TextEncoder().encode(name);
+      const crc=tlCrc32(new Uint8Array(await blob.arrayBuffer()));
+      const [l,lv]=head(30);lv.setUint32(0,0x04034b50,true);lv.setUint16(4,20,true);lv.setUint16(6,0x800,true);lv.setUint16(10,tm,true);lv.setUint16(12,dt,true);lv.setUint32(14,crc,true);lv.setUint32(18,blob.size,true);lv.setUint32(22,blob.size,true);lv.setUint16(26,filename.length,true);
+      const [c,cv]=head(46);cv.setUint32(0,0x02014b50,true);cv.setUint16(4,20,true);cv.setUint16(6,20,true);cv.setUint16(8,0x800,true);cv.setUint16(12,tm,true);cv.setUint16(14,dt,true);cv.setUint32(16,crc,true);cv.setUint32(20,blob.size,true);cv.setUint32(24,blob.size,true);cv.setUint16(28,filename.length,true);cv.setUint32(42,offset,true);
+      parts.push(l,filename,blob);directory.push(c,filename);offset+=l.length+filename.length+blob.size;dirSize+=c.length+filename.length;count++;
+    },
+    finish(){
+      const [e,v]=head(22);v.setUint32(0,0x06054b50,true);v.setUint16(8,count,true);v.setUint16(10,count,true);v.setUint32(12,dirSize,true);v.setUint32(16,offset,true);
+      return new Blob([...parts,...directory,e],{type:'application/zip'});
+    }
+  };
+}
+
+function Vss05VehicleTimeline({profile}){
+  const central=['admin','supervisor'].includes(profile?.role)||(profile?.role==='center'&&Number(profile.center_id)===10)
+  const scope=central?10:profile?.role==='center'&&TL_CENTERS[Number(profile.center_id)]?Number(profile.center_id):null
+  const today=tlToday(),[mode,setMode]=useState('month'),[day,setDay]=useState(today),[month,setMonth]=useState(today.slice(0,7)),[year,setYear]=useState(today.slice(0,4)),[start,setStart]=useState(today.slice(0,7)+'-01'),[end,setEnd]=useState(today)
+  const [data,setData]=useState(null),[selected,setSelected]=useState(''),[query,setQuery]=useState(''),[page,setPage]=useState(0),[busy,setBusy]=useState(false),[exporting,setExporting]=useState(false),[status,setStatus]=useState('เลือกช่วงวันที่แล้วกดค้นหา'),[photo,setPhoto]=useState(''),[photoStatus,setPhotoStatus]=useState(''),[preview,setPreview]=useState(''),[renderError,setRenderError]=useState('')
+  const [headers,setHeaders]=useState(()=>{const d=tlRead('vss05-timeline-header-v1',null);return Array.isArray(d)&&d.length===3?d.map(String):['รายงานสถิติการแจ้งเตือน','เส้นทางความเคลื่อนไหว','VEHICLE TIMELINE']})
+  const [logoData,setLogoData]=useState(()=>tlRead('vss05-timeline-logo-v1','')),[logo,setLogo]=useState(null),[fontReady,setFontReady]=useState(false)
+  const req=useRef(0),exportLock=useRef(false),alive=useRef(true)
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;req.current++}},[])
+  useEffect(()=>{let ok=true;const fontLink=document.createElement('link');fontLink.rel='stylesheet';fontLink.href='https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700;800&display=swap';document.head.appendChild(fontLink);const loadFonts=()=>Promise.all([document.fonts?.load('500 24px "Noto Sans Thai"'),document.fonts?.load('800 54px "Noto Sans Thai"')]).catch(()=>{}).finally(()=>{if(ok)setFontReady(true)});fontLink.onload=loadFonts;fontLink.onerror=loadFonts;const timeout=setTimeout(loadFonts,2500);return()=>{ok=false;clearTimeout(timeout);fontLink.remove()}},[])
+  useEffect(()=>{let ok=true;setLogo(null);if(logoData){const img=new Image();img.onload=()=>{if(ok)setLogo(img)};img.src=logoData}return()=>{ok=false}},[logoData])
+  const car=data?.cars.find(c=>c.key===selected),pages=car?1:0
+  const range=()=>{if(mode==='day')return {start:day,end:day};if(mode==='year')return {start:year+'-01-01',end:year+'-12-31'};if(mode==='month'){if(!/^\d{4}-\d{2}$/.test(month))return {};const [y,m]=month.split('-').map(Number);if(m<1||m>12)return {};return {start:month+'-01',end:month+'-'+String(new Date(Date.UTC(y,m,0)).getUTCDate()).padStart(2,'0')}}return {start,end}}
+  const invalidate=()=>{req.current++;setBusy(false);setData(null);setSelected('');setQuery('');setPage(0);setStatus('กดค้นหาเพื่อแสดงข้อมูลช่วงใหม่')}
+  const change=setter=>e=>{setter(e.target.value);invalidate()}
+  async function search(){const r=range(),id=++req.current;setData(null);setSelected('');setQuery('');setPage(0);if(!scope||!tlDateOk(r.start)||!tlDateOk(r.end)||r.start>r.end||r.start<'1900-01-01'){setStatus('ช่วงวันที่หรือสิทธิ์ไม่ถูกต้อง');return}setBusy(true);setStatus('กำลังค้นหาข้อมูล…');try{const {data:res,error}=await supabase.rpc('vss05_history_get',{p_center_id:scope,p_start:r.start,p_end:r.end});if(error)throw error;if(!Array.isArray(res?.records))throw new Error('รูปแบบข้อมูลไม่ถูกต้อง');if(id!==req.current||!alive.current)return;const result=tlGroup(res.records,r.start,r.end,scope);setData({...result,range:r});setStatus(`พบรถ ${result.cars.length} คัน${result.skipped?` • ข้าม ${result.skipped} เหตุการณ์ที่ทะเบียน/จังหวัดไม่ชัดเจน`:''}`)}catch(e){if(id===req.current&&alive.current)setStatus('ค้นหาไม่สำเร็จ: '+(e.message||e))}finally{if(id===req.current&&alive.current)setBusy(false)}}
+  useEffect(()=>{let ok=true;setPhoto('');setPhotoStatus(car?'กำลังโหลดภาพ…':'');if(!car)return; (async()=>{for(const path of car.images){if(!ok)return;try{const {data,error}=await supabase.storage.from('vss05-daily-assets').download(path);if(error||!data)continue;const img=await blobToDataUrl(data);if(ok){setPhoto(img);setPhotoStatus('ภาพประกอบจากรายงานต้นฉบับ')}return}catch{}}if(ok)setPhotoStatus(car.images.length?'ไม่สามารถโหลดภาพประกอบได้':'ไม่มีภาพประกอบ')})();return()=>{ok=false}},[car])
+  useEffect(()=>{setPreview('');setRenderError('');if(!car||!fontReady)return;try{const url=tlCanvas(car,page,data.range,headers,logo).toDataURL('image/png');if(url==='data:,')throw new Error('เบราว์เซอร์ไม่รองรับขนาดภาพนี้ กรุณาเลือกช่วงวันที่สั้นลง');setPreview(url)}catch(e){setRenderError(e.message||String(e))}},[car,page,data,headers,logo,fontReady])
+  async function upload(e){const f=e.target.files?.[0];e.target.value='';if(!f)return;if(!['image/png','image/jpeg','image/webp'].includes(f.type)||f.size>2*1024*1024){setStatus('โลโก้ต้องเป็น PNG/JPEG/WebP ไม่เกิน 2 MB');return}try{const s=await blobToDataUrl(f);const img=new Image();img.src=s;await img.decode();if(!alive.current)return;setLogoData(s);if(!tlStore('vss05-timeline-logo-v1',s))setStatus('ใช้โลโก้ได้ แต่เบราว์เซอร์ไม่สามารถจำค่าได้')}catch{setStatus('เปิดไฟล์โลโก้ไม่ได้')}}
+  async function exportFile(kind){if(!car||!preview||exportLock.current)return;exportLock.current=true;setExporting(true);try{const name=`VSS05_Timeline_${data.range.start}_${data.range.end}`;if(kind==='zip'){const zip=tlZipWriter();for(let i=0;i<pages;i++){if(!alive.current)return;setStatus(`กำลังสร้าง ZIP ${i+1}/${pages}`);await zip.add(`หน้า_${String(i+1).padStart(Math.max(2,String(pages).length),'0')}.png`,await tlBlob(tlCanvas(car,i,data.range,headers,logo)))}if(alive.current)tlDownload(zip.finish(),name+'.zip')}else{const png=await tlBlob(tlCanvas(car,page,data.range,headers,logo));if(!alive.current)return;if(kind==='copy')await navigator.clipboard.write([new ClipboardItem({'image/png':png})]);else tlDownload(png,`${name}_${String(page+1).padStart(2,'0')}.png`)}if(alive.current)setStatus('สร้างไฟล์สำเร็จ')}catch(e){if(alive.current)setStatus('ส่งออกไม่สำเร็จ: '+(e.message||e))}finally{exportLock.current=false;if(alive.current)setExporting(false)}}
+  if(!scope)return <section className="vss05-toolbar">บัญชีนี้ไม่มีสิทธิ์ดูข้อมูลรายงาน</section>
+  const options=(data?.cars||[]).filter(c=>!query||tlNorm(c.plate+c.prov).includes(tlNorm(query))||c.key===selected)
+  return <section className="vss05-timeline">
+    <div className="vss05-toolbar"><div className="vss05-toolbar-head"><div><span className="vss05-toolbar-code">VEHICLE TIMELINE</span><h2>เส้นทางความเคลื่อนไหว</h2><p>{central?'รวม 6 ศูนย์':'เฉพาะศูนย์ '+TL_CENTERS[scope][0]} • อ่านอย่างเดียว • วันที่พบเหตุจริง</p></div></div>
+    <fieldset disabled={exporting} className="tl-filter"><label>ช่วงเวลา<select value={mode} onChange={change(setMode)}><option value="day">รายวัน</option><option value="month">รายเดือน</option><option value="year">รายปี</option><option value="custom">กำหนดเอง</option></select></label>
+    {mode==='day'?<label>วันที่<input type="date" value={day} onChange={change(setDay)}/></label>:mode==='month'?<label>เดือน<input type="month" value={month} onChange={change(setMonth)}/></label>:mode==='year'?<label>ปี ค.ศ.<input type="number" min="1900" max="9999" value={year} onChange={change(setYear)}/></label>:<><label>ตั้งแต่<input type="date" value={start} onChange={change(setStart)}/></label><label>ถึง<input type="date" value={end} onChange={change(setEnd)}/></label></>}
+    <button type="button" className="tl-primary" disabled={busy} onClick={search}>{busy?'กำลังค้นหา…':'ค้นหาข้อมูล'}</button></fieldset>
+    <fieldset disabled={!data||exporting} className="tl-filter tl-vehicles"><label>ค้นหาทะเบียน / จังหวัด<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="พิมพ์เพื่อกรองรายการ"/></label><label>เลือกรถ<select value={selected} onChange={e=>{setSelected(e.target.value);setPage(0)}}><option value="">-- เลือกรถ --</option>{options.map(c=><option key={c.key} value={c.key}>{c.plate} {c.prov} ({c.events.length} ครั้ง)</option>)}</select></label></fieldset><div className="tl-status" role="status">{status}</div></div>
+    {car&&<><div className="vss05-toolbar tl-summary"><div className="tl-photo">{photo?<img src={photo} alt="ภาพประกอบจากรายงาน"/>:<span>{photoStatus}</span>}</div><div><h2>{car.plate} {car.prov}</h2><p>{photoStatus}</p><p>เจ้าของเรื่อง: {[...new Set(car.events.map(e=>e.owner).filter(Boolean))].join(' / ')||'—'}</p><p>ประเภทคดี: {[...new Set(car.events.map(e=>e.type).filter(Boolean))].join(' / ')||'—'}</p></div><div className="tl-metrics">{[[car.events.length,'ครั้งที่พบ'],[new Set(car.events.map(e=>e.d)).size,'วันที่พบ'],[new Set(car.events.map(e=>e.center)).size,'ศูนย์']].map(([n,l])=><div key={l}><strong>{n}</strong>{l}</div>)}</div></div>
+    <div className="vss05-toolbar"><fieldset disabled={exporting} className="tl-heads">{headers.map((h,i)=><label key={i}>หัวรายงาน {i+1}<input maxLength={180} value={h} onChange={e=>{const next=headers.map((v,j)=>i===j?e.target.value:v);setHeaders(next);tlStore('vss05-timeline-header-v1',next)}}/></label>)}</fieldset><div className="tl-actions"><button type="button" disabled={!preview||exporting} onClick={()=>exportFile('png')}>บันทึก PNG</button><button type="button" disabled={!preview||exporting} onClick={()=>exportFile('copy')}>คัดลอกรูป</button><label className="tl-upload">อัปโหลดโลโก้<input type="file" disabled={exporting} accept="image/png,image/jpeg,image/webp" onChange={upload}/></label><button type="button" disabled={!preview||exporting} onClick={()=>exportFile('zip')}>โหลด ZIP</button></div><div className="tl-pages"><span>แสดงทั้งหมด {car.events.length} ครั้ง • 6 กล่องต่อแถว • หน้า 1 / 1</span></div>{renderError&&<p role="alert">{renderError}</p>}{preview&&<img className="tl-preview" src={preview} alt="พรีวิวลำดับเหตุการณ์แบบเส้นเชื่อมกล่อง"/>}</div></>}
+  </section>
+}
+
 function AlertReport({ profile }) {
 
   // VSS05_TEMP_TAB_20261108 — แยกข้อมูลจริงกับแบบฟอร์มชั่วคราว
@@ -1852,13 +2017,18 @@ const handleDownload = () => {
           onClick={()=>{setActiveReportTab('history');setConvertedFile(null);setIsVss05Confirmed(false)}}>
           รายงานย้อนหลัง (อ่านอย่างเดียว)
         </button>
+        <button type="button" role="tab" aria-selected={activeReportTab === 'timeline'}
+          className={activeReportTab === 'timeline' ? 'active' : ''}
+          onClick={()=>{setActiveReportTab('timeline');setConvertedFile(null);setIsVss05Confirmed(false)}}>
+          เส้นทางความเคลื่อนไหว
+        </button>
       </div>
 
       {/* VSS05_SHARED_UPLOAD_V6_20261108: บาร์อัปโหลดใช้ร่วมกัน แต่แปลงลง iframe ของแท็บที่เลือก */}
       {/* =========================================
           VSS05 TOOLBAR
       ========================================== */}
-      {activeReportTab !== 'history' && (
+      {activeReportTab !== 'history' && activeReportTab !== 'timeline' && (
       <section className="vss05-toolbar">
 
         <div className="vss05-toolbar-head">
@@ -2219,6 +2389,7 @@ const handleDownload = () => {
       </section>
       )}
 
+      {activeReportTab === 'timeline' && <Vss05VehicleTimeline key={String(profile?.id||'')+'-'+String(profile?.role)+'-'+String(profile?.center_id)} profile={profile}/>}
       {activeReportTab === 'history' && (
         <>
           <section className="vss05-toolbar vss05-history-toolbar">

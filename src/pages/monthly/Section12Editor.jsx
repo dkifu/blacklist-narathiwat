@@ -1,8 +1,9 @@
 import {
-  forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState,
+  forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 } from 'react'
 import html2canvas from 'html2canvas'
 import * as XLSX from 'xlsx'
+import JSZip from 'jszip'
 import { supabase } from '../../lib/supabase'
 import './Section12Editor.css'
 
@@ -23,6 +24,7 @@ const SHORT = [
   'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.',
 ]
 
+// SECTION12_PERSON_GROUPS_DASHBOARD_V1
 const EMPTY_CASE = () => ({
   id: crypto.randomUUID(),
   date: '',
@@ -30,6 +32,7 @@ const EMPTY_CASE = () => ({
   checkpoint: '',
   district: '',
   target: '',
+  personGroup: '',
   allegation: '',
   result: 'pending',
   action: '',
@@ -968,12 +971,227 @@ function PageCases({
 // MAIN COMPONENT
 // ==========================================
 
+function groupIntensity(count) {
+  const n = Number(count) || 0
+
+  if (n <= 0) return 'zero'
+  if (n <= 2) return 'lv1'
+  if (n <= 4) return 'lv2'
+  if (n <= 6) return 'lv3'
+  if (n <= 8) return 'lv4'
+  return 'lv5' // 9 รายการขึ้นไป
+}
+
+
+
+function summarizePersonGroups(rows, groupNames) {
+  const names = [...new Set(groupNames.map(safeText).filter(Boolean))]
+  const counts = new Map(names.map(name => [name, 0]))
+  rows.forEach(item => {
+    const name = safeText(item?.personGroup)
+    if (name) counts.set(name, (counts.get(name) || 0) + 1)
+  })
+  return [...counts].map(([name, count]) => ({
+    name, count, palette: 'alert', intensity: groupIntensity(count),
+  }))
+}
+
+function percentText(part, total) {
+  if (!total) return '0.0%'
+  return `${((part / total) * 100).toFixed(1)}%`
+}
+
+
+function PersonDashboard({ center, month, year, monthCount, unmatchedCount, matchedCount, groupStats, allGroupStats, part, totalParts, ungroupedCount, groupsReady }) {
+  const maxCount = Math.max(0, ...groupStats.map(item => item.count || 0))
+  const tickStep = maxCount <= 8 ? 1 : Math.ceil(maxCount / 8)
+  const chartMax = Math.max(8, Math.ceil(maxCount / tickStep) * tickStep)
+  const ticks = Array.from({ length: chartMax / tickStep + 1 }, (_, i) => i * tickStep)
+  const activeGroupCount = allGroupStats.filter(item => item.count > 0).length
+  const topCount = Math.max(0, ...allGroupStats.map(item => item.count || 0))
+  const topGroup = topCount > 0 ? allGroupStats.find(item => item.count === topCount) : null
+  const pendingCount = Math.max(0, monthCount - unmatchedCount - matchedCount)
+  const circumference = 2 * Math.PI * 72
+  const aArc = monthCount ? circumference * unmatchedCount / monthCount : 0
+  const bArc = monthCount ? circumference * matchedCount / monthCount : 0
+
+  // Number of chart rows and summary tiles adapts to the global catalog.
+  // <= 10 groups: one tile row. 11+: balanced rows within the same A4 page.
+  const groupCount = groupStats.length
+  const cardColumns = Math.min(10, groupCount <= 10 ? Math.max(1, groupCount) : Math.ceil(groupCount / 2))
+  const cardRows = Math.max(1, Math.ceil(groupCount / cardColumns))
+
+  return (
+    <div
+      className={`s12-paper s12p-paper s12p-analytics-paper${groupCount > 10 ? ' s12p-analytics-paper--many' : ''}${groupCount > 18 ? ' s12p-analytics-paper--packed' : ''}`}
+      style={{
+        '--s12p-group-count': Math.max(1, groupCount),
+        '--s12p-card-columns': cardColumns,
+        '--s12p-card-rows': cardRows,
+      }}
+    >
+      <header className="s12p-heading s12p-analytics-heading">
+        <h2>สรุปการแจ้งเตือน Face ID — ภาพรวมกลุ่มบุคคล</h2>
+        <p>{center?.name || 'ศูนย์กล้องวงจรปิด'} · ประจำเดือน {MONTHS[month - 1]} {year}</p>
+      </header>
+
+      <div className="s12p-metrics s12p-analytics-metrics">
+        <div className="blue">
+          <div className="s12p-metric-copy"><span>แจ้งเตือนเดือนนี้</span><strong>{fmt(monthCount)}</strong><small>รายการ</small></div>
+          <div className="s12p-metric-icon s12p-metric-icon--car" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><circle cx="12" cy="9" r="3" stroke="currentColor" strokeWidth="1.8"/><path d="M6 18c0-5 12-5 12 0" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+          </div>
+        </div>
+        <div className="red">
+          <div className="s12p-metric-copy"><span>ใบหน้าไม่ตรง</span><strong>{fmt(unmatchedCount)}</strong><small>รายการ</small></div>
+          <div className="s12p-metric-icon s12p-metric-icon--a" aria-hidden="true">✕</div>
+        </div>
+        <div className="green">
+          <div className="s12p-metric-copy"><span>ใบหน้าตรง</span><strong>{fmt(matchedCount)}</strong><small>รายการ</small></div>
+          <div className="s12p-metric-icon s12p-metric-icon--b" aria-hidden="true">✓</div>
+        </div>
+      </div>
+
+      <section className="s12p-analytics-card">
+        <div className="s12p-analytics-card-head">
+          <div className="s12p-analytics-card-titlewrap">
+            <div className="s12p-analytics-title-icon s12p-analytics-title-icon--chart" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M4 20V5" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/><path d="M4 20h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/><path d="M8 18v-6" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round"/><path d="M13 18V9" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round"/><path d="M18 18V6" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round"/></svg>
+            </div>
+            <div>
+              <strong>สรุปจำนวนการแจ้งเตือนแยกตามกลุ่มบุคคล ({allGroupStats.length} กลุ่ม)</strong>
+              <span>แสดงจำนวนรายการแจ้งเตือนของบุคคลในแต่ละกลุ่มประจำเดือนนี้{ungroupedCount > 0 ? ` · ไม่ระบุกลุ่ม ${fmt(ungroupedCount)} รายการ` : ''}{!groupsReady ? ' · รายการกลุ่มยังไม่พร้อม' : ''}</span>
+            </div>
+          </div>
+          <div className="s12p-analytics-top-group">
+            <span aria-hidden="true">🏆</span>
+            <strong>{topGroup
+              ? `กลุ่มที่พบมากที่สุด : ${topGroup.name} (${fmt(topGroup.count)} รายการ)`
+              : 'กลุ่มที่พบมากที่สุด : ยังไม่มีข้อมูล'}</strong>
+          </div>
+        </div>
+
+        <div className="s12p-analytics-main">
+          <div className="s12p-analytics-chart">
+            {groupStats.map(item => (
+              <div className="s12p-analytics-row" key={item.name}>
+                <div className="s12p-analytics-label" title={item.name}>{item.name}</div>
+                
+                <div
+                  className="s12p-analytics-track"
+                  style={{
+                    '--s12p-axis-steps': ticks.length - 1,
+                    '--s12p-bar-width': `${Math.max(
+                      1.5,
+                      (item.count / chartMax) * 100
+                    )}%`,
+                  }}
+                >
+                  {item.count > 0 && (
+                    <>
+                      <div
+                        className={`s12p-analytics-bar s12p-analytics-bar--${item.intensity}`}
+                        style={{ width: 'var(--s12p-bar-width)' }}
+                      />
+                      <div className="s12p-analytics-value s12p-analytics-value--at-end">
+                        {fmt(item.count)}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+              </div>
+            ))}
+            <div className="s12p-analytics-axis">
+              <div className="s12p-analytics-ticks">
+                {ticks.map(tick => <span key={tick}>{fmt(tick)}</span>)}
+              </div>
+              <span>จำนวนรายการ</span>
+            </div>
+          </div>
+
+          <aside className="s12p-analytics-side">
+            <div className="s12p-analytics-donut-wrap">
+              <div className="s12p-analytics-donut">
+                <svg viewBox="0 0 176 176" className="s12p-analytics-ring" aria-hidden="true">
+                  <circle cx="88" cy="88" r="72" fill="none" stroke="#e9edf4" strokeWidth="24" />
+                  {aArc > 0 && <circle cx="88" cy="88" r="72" fill="none" stroke="#e72c62"
+                    strokeWidth="24" strokeDasharray={`${aArc} ${circumference - aArc}`}
+                    transform="rotate(-90 88 88)" />}
+                  {bArc > 0 && <circle cx="88" cy="88" r="72" fill="none" stroke="#16a34a"
+                    strokeWidth="24" strokeDasharray={`${bArc} ${circumference - bArc}`}
+                    strokeDashoffset={-aArc} transform="rotate(-90 88 88)" />}
+                </svg>
+                <div className="s12p-analytics-donut-inner">
+                  <strong>{fmt(monthCount)}</strong><span>รายการ</span>
+                </div>
+              </div>
+              <div className="s12p-analytics-donut-legend">
+                <div><i className="a" />ใบหน้าไม่ตรง : {fmt(unmatchedCount)} รายการ ({percentText(unmatchedCount, monthCount)})</div>
+                <div><i className="b" />ใบหน้าตรง : {fmt(matchedCount)} รายการ ({percentText(matchedCount, monthCount)})</div>
+                {pendingCount > 0 && <div><i className="other" />รอตรวจสอบ : {fmt(pendingCount)} รายการ ({percentText(pendingCount, monthCount)})</div>}
+              </div>
+            </div>
+            <div className="s12p-analytics-found-box">
+              <div className="s12p-analytics-found-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><circle cx="12" cy="9" r="3" stroke="currentColor" strokeWidth="1.8"/><path d="M6 18c0-5 12-5 12 0" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+              </div>
+              <div className="s12p-analytics-found-copy">
+                <strong>พบทั้งหมด <b>{fmt(activeGroupCount)}</b> จาก {fmt(allGroupStats.length)} กลุ่ม</strong>
+                <span>คิดเป็น {percentText(activeGroupCount, allGroupStats.length)} ของกลุ่มทั้งหมด</span>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      
+
+      <section className="s12p-analytics-groups">
+        <div className="s12p-card-title s12p-card-title--icon">
+          <div className="s12p-analytics-title-icon s12p-analytics-title-icon--stack" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M12 4 3.5 8 12 12 20.5 8 12 4Z" fill="currentColor"/><path d="M5.5 12.3 12 15.3l6.5-3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/><path d="M5.5 16.3 12 19.3l6.5-3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+          </div>
+          
+          
+          <div className="s12p-analytics-group-heading">
+            <strong>สรุปจำนวนรายการรายกลุ่ม{totalParts > 1 ? ` (${part}/${totalParts})` : ""}</strong>
+          </div>
+
+          <div className="s12p-analytics-scale-items">
+            <span><i className="zero" />ไม่มี (0)</span>
+            <span><i className="lv1" />1–2 รายการ</span>
+            <span><i className="lv2" />3–4 รายการ</span>
+            <span><i className="lv3" />5–6 รายการ</span>
+            <span><i className="lv4" />7–8 รายการ</span>
+            <span><i className="lv5" />9 รายการขึ้นไป</span>
+          </div>
+                  
+
+        </div>
+        <div className="s12p-analytics-group-grid">
+          {groupStats.map(item => (
+            <article className={`s12p-group-card s12p-group-card--${item.palette} s12p-group-card--${item.intensity}`}
+              key={item.name} title={`${item.name}: ${fmt(item.count)} รายการ`}>
+              <h4>{item.name}</h4>
+              <strong>{item.count > 0 ? fmt(item.count) : '—'}</strong>
+              <small>รายการ</small>
+            </article>
+          ))}
+        </div>
+      </section>
+    </div>
+  )
+}
+
+
 export default forwardRef(function Section12Editor({
   report,
   center,
   month,
   year,
   canEdit = false,
+  isAdmin: adminProp,
   onDataChange,
   sctAggregate,
 }, ref) {
@@ -999,6 +1217,113 @@ export default forwardRef(function Section12Editor({
 
   const [annual, setAnnual] = useState(emptyAnnual)
   const [cases, setCases] = useState([])
+  // Use the caller's role when supplied; otherwise check the real DB app role.
+  const [dbAdmin, setDbAdmin] = useState(false)
+  useEffect(() => {
+    if (typeof adminProp === 'boolean') return
+    let live = true
+    supabase.rpc('current_app_role').then(({ data, error }) => {
+      if (live) setDbAdmin(!error && data === 'admin')
+    }).catch(() => { if (live) setDbAdmin(false) })
+    return () => { live = false }
+  }, [adminProp, canEdit])
+  const isAdmin = typeof adminProp === 'boolean' ? adminProp : dbAdmin
+  const [personGroupRows, setPersonGroupRows] = useState([])
+  const [groupsLoading, setGroupsLoading] = useState(true)
+  const [groupsError, setGroupsError] = useState('')
+  const [newGroupName, setNewGroupName] = useState('')
+  const [groupActionBusy, setGroupActionBusy] = useState(false)
+  const [groupActionMessage, setGroupActionMessage] = useState('')
+  const [showGroupManager, setShowGroupManager] = useState(false)
+
+  const refreshPersonGroups = useCallback(async () => {
+    const { data, error: fetchError } = await supabase
+      .from('section12_person_groups')
+      .select('id,name,is_active,sort_order')
+      .order('sort_order', { ascending: true })
+      .order('id', { ascending: true })
+    if (fetchError) {
+      setGroupsError('โหลดกลุ่มบุคคลส่วนกลางไม่สำเร็จ: ' + fetchError.message)
+      setPersonGroupRows([])
+      setGroupsLoading(false)
+      throw fetchError
+    }
+    setPersonGroupRows(data || [])
+    setGroupsError('')
+    setGroupsLoading(false)
+    return data || []
+  }, [])
+
+  // Realtime for connected stations; polling + window focus as a fallback.
+  useEffect(() => {
+    refreshPersonGroups().catch(() => {})
+    const channel = supabase.channel(`section12-person-groups-${crypto.randomUUID()}`)
+      .on('postgres_changes', {
+        event: '*', schema: 'public', table: 'section12_person_groups',
+      }, () => { refreshPersonGroups().catch(() => {}) })
+      .subscribe()
+    const polling = window.setInterval(() => {
+      refreshPersonGroups().catch(() => {})
+    }, 30000)
+    const focused = () => refreshPersonGroups().catch(() => {})
+    window.addEventListener('focus', focused)
+    return () => {
+      window.clearInterval(polling)
+      window.removeEventListener('focus', focused)
+      supabase.removeChannel(channel)
+    }
+  }, [refreshPersonGroups])
+
+  const activeGroupNames = useMemo(() => personGroupRows
+    .filter(row => row.is_active).map(row => row.name), [personGroupRows])
+  const knownGroupNames = useMemo(() => personGroupRows.map(row => row.name), [personGroupRows])
+
+  const changeGroupCatalog = async (action, record = null) => {
+    if (!isAdmin || groupActionBusy) return
+    const name = newGroupName.trim()
+    if (action === 'add' && !name) return setGroupActionMessage('กรุณาระบุชื่อกลุ่มบุคคล')
+    if (action === 'deactivate' && !window.confirm(`นำกลุ่ม "${record.name}" ออกจากตัวเลือกของทุกศูนย์? ข้อมูลเก่าจะไม่ถูกลบ`)) return
+    // SECTION12_GROUP_HARD_DELETE_V1: explicit confirmation, inactive-only.
+    if (action === 'delete') {
+      if (!record || record.is_active) {
+        setGroupActionMessage('ต้องนำกลุ่มออกก่อน จึงจะลบถาวรได้')
+        return
+      }
+      const typedName = window.prompt(
+        `ลบกลุ่ม "${record.name}" ออกจากทุก สภ. อย่างถาวร\n` +
+        'หากมีข้อมูลในรายงานย้อนหลัง ระบบจะไม่อนุญาตให้ลบ\n' +
+        'พิมพ์ชื่อกลุ่มให้ตรงทุกตัวอักษรเพื่อยืนยัน:'
+      )
+      if (typedName === null) return
+      if (typedName.trim() !== record.name) {
+        setGroupActionMessage('ชื่อกลุ่มที่ยืนยันไม่ตรงกัน จึงไม่ได้ลบ')
+        return
+      }
+    }
+    setGroupActionBusy(true)
+    setGroupActionMessage('')
+    try {
+      const { error: updateError } = action === 'delete'
+        ? await supabase.rpc('section12_person_group_delete', { p_id: record.id })
+        : await supabase.rpc('section12_person_groups_manage', {
+            p_action: action,
+            p_name: action === 'add' ? name : null,
+            p_id: record?.id ?? null,
+          })
+      if (updateError) throw updateError
+      await refreshPersonGroups()
+      if (action === 'add') setNewGroupName('')
+      setGroupActionMessage(action === 'add' ? 'เพิ่มกลุ่มบุคคลส่วนกลางแล้ว'
+        : action === 'activate' ? 'เปิดใช้งานกลุ่มบุคคลแล้ว'
+        : action === 'delete' ? 'ลบกลุ่มบุคคลออกจากฐานข้อมูลกลางอย่างถาวรแล้ว'
+        : 'นำกลุ่มบุคคลออกจากตัวเลือกแล้ว (ประวัติยังอยู่)')
+    } catch (err) {
+      setGroupActionMessage('จัดการกลุ่มบุคคลไม่สำเร็จ: ' + (err.message || String(err)))
+    } finally {
+      setGroupActionBusy(false)
+    }
+  }
+
   const [otherStats, setOtherStats] = useState(
     Array(12).fill(null)
   )
@@ -1046,7 +1371,16 @@ export default forwardRef(function Section12Editor({
     Math.ceil(cases.length / CASES_PER_PAGE)
   )
 
-  const pages = 1 + casePages
+  const pages = 2 + casePages
+  const groupStats = summarizePersonGroups(cases, [
+    ...activeGroupNames, ...cases.map(c => safeText(c.personGroup)).filter(Boolean),
+  ])
+  const matchedCount = cases.filter(c => c.result === 'match').length
+  const unmatchedCount = cases.filter(c => c.result === 'not_match').length
+  const ungroupedCount = cases.filter(c => !safeText(c.personGroup)).length
+  useEffect(() => {
+    if (activePage >= pages) setActivePage(pages - 1)
+  }, [activePage, pages])
 
   const stats = useMemo(
     () => otherStats.map((saved, i) => {
@@ -1428,7 +1762,11 @@ export default forwardRef(function Section12Editor({
   // DOWNLOAD EXCEL TEMPLATE
   // ========================================
 
-  const downloadExcel = () => {
+  const downloadExcel = async () => {
+    if (groupsLoading || groupsError || !activeGroupNames.length) {
+      setError(groupsError || 'ยังไม่มีข้อมูลกลุ่มบุคคลส่วนกลาง')
+      return
+    }
     const book = XLSX.utils.book_new()
 
     const yearRows = [
@@ -1461,6 +1799,7 @@ export default forwardRef(function Section12Editor({
       'ด่านตรวจ',
       'อำเภอ',
       'ชื่อเป้าหมาย',
+      'กลุ่มบุคคล',
       'คดีพฤติการณ์',
       'ผลใบหน้า',
       'ผลการดำเนินการ',
@@ -1474,6 +1813,7 @@ export default forwardRef(function Section12Editor({
         c.checkpoint,
         c.district,
         c.target,
+        c.personGroup || '',
         c.allegation,
         resultLabel(c.result),
         c.action,
@@ -1482,7 +1822,7 @@ export default forwardRef(function Section12Editor({
 
     caseSheet['!cols'] = [
       18, 14, 28, 22,
-      30, 36, 20, 42,
+      30, 40, 36, 20, 42,
     ].map(wch => ({ wch }))
 
     // กำหนดคอลัมน์ B (เวลา) ใน Template เป็น Text สูงสุด 100 เคส
@@ -1495,7 +1835,8 @@ export default forwardRef(function Section12Editor({
         z: '@',
       }
     }
-    caseSheet['!ref'] = `A1:H${preparedRows}`
+    caseSheet['!ref'] = `A1:I${preparedRows}`
+    caseSheet['!autofilter'] = { ref: `A1:I${Math.max(2, cases.length + 1)}` }
 
     XLSX.utils.book_append_sheet(
       book,
@@ -1503,10 +1844,56 @@ export default forwardRef(function Section12Editor({
       'รายการเคส'
     )
 
-    XLSX.writeFile(
-      book,
-      `FaceID_${center?.code || centerId}_${selectedMonth}_${selectedYear}.xlsx`
-    )
+    try {
+      const groupSheet = XLSX.utils.aoa_to_sheet(activeGroupNames.map(name => [name]))
+      groupSheet['!cols'] = [{ wch: 65 }]
+      XLSX.utils.book_append_sheet(book, groupSheet, 'กลุ่มบุคคล')
+      book.Workbook = book.Workbook || {}
+      book.Workbook.Sheets = [{ Hidden: 0 }, { Hidden: 0 }, { Hidden: 1 }]
+      book.Workbook.Names = [
+        { Name: 'SECTION12_GROUP_CHOICES', Ref: `'กลุ่มบุคคล'!$A$1:$A$${activeGroupNames.length}` },
+      ]
+
+      const bookBytes = XLSX.write(book, { bookType: 'xlsx', type: 'array' })
+      const zip = await JSZip.loadAsync(bookBytes)
+      const sheetPath = 'xl/worksheets/sheet2.xml'
+      const sheetEntry = zip.file(sheetPath)
+      if (!sheetEntry) throw new Error('ไม่พบชีตสำหรับเพิ่ม Dropdown')
+
+      const worksheetXml = await sheetEntry.async('string')
+      const autoFilter = worksheetXml.match(/<autoFilter\b[^>]*\/>/)
+      if (!autoFilter) throw new Error('ไม่พบตำแหน่งสำหรับเพิ่ม Dropdown ใน Excel')
+      if (worksheetXml.includes('<dataValidations')) {
+        throw new Error('Excel มี Data Validation อยู่แล้ว กรุณาตรวจสอบเทมเพลต')
+      }
+
+      const formula = 'SECTION12_GROUP_CHOICES'
+      const dataValidation =
+        `<dataValidations count="1">` +
+        `<dataValidation type="list" allowBlank="1" showDropDown="0" ` +
+        `showInputMessage="1" promptTitle="กลุ่มบุคคล" ` +
+        `prompt="เลือกจากรายการกลุ่มบุคคลส่วนกลาง" ` +
+        `showErrorMessage="1" errorStyle="stop" ` +
+        `errorTitle="กลุ่มบุคคลไม่ถูกต้อง" ` +
+        `error="กรุณาเลือกกลุ่มบุคคลจากรายการ" ` +
+        `sqref="F2:F${preparedRows}">` +
+        `<formula1>${formula}</formula1>` +
+        `</dataValidation></dataValidations>`
+      zip.file(sheetPath, worksheetXml.replace(autoFilter[0], autoFilter[0] + dataValidation))
+
+      const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `FaceID_${center?.code||centerId}_${selectedMonth}_${selectedYear}.xlsx`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setError('')
+    } catch (e) {
+      setError(`สร้าง Excel พร้อม Dropdown ไม่สำเร็จ: ${e.message}`)
+    }
   }
 
   // ========================================
@@ -1601,6 +1988,7 @@ export default forwardRef(function Section12Editor({
       'ด่านตรวจ',
       'อำเภอ',
       'ชื่อเป้าหมาย',
+      'กลุ่มบุคคล',
       'คดีพฤติการณ์',
       'ผลใบหน้า',
       'ผลการดำเนินการ',
@@ -1615,7 +2003,12 @@ export default forwardRef(function Section12Editor({
 
     const offset = legacyFormat ? 1 : 0
 
-    const validHeaders = expectedHeaders.every(
+    const hasPersonGroup = safeText(headerRow[offset + 5]) === 'กลุ่มบุคคล'
+    if (hasPersonGroup && (groupsLoading || groupsError)) {
+      throw new Error(groupsError || 'ยังโหลดกลุ่มบุคคลไม่เสร็จ')
+    }
+    const importHeaders = hasPersonGroup ? expectedHeaders : expectedHeaders.filter(h => h !== 'กลุ่มบุคคล')
+    const validHeaders = importHeaders.every(
       (header, index) =>
         safeText(headerRow[index + offset]) === header
     )
@@ -1670,15 +2063,19 @@ export default forwardRef(function Section12Editor({
         checkpoint: safeText(row[offset + 2]),
         district: safeText(row[offset + 3]),
         target: safeText(row[offset + 4]),
-        allegation: safeText(row[offset + 5]),
-        result: normalizeResult(row[offset + 6]),
-        action: safeText(row[offset + 7]),
+        ...(hasPersonGroup ? { personGroup: safeText(row[offset + 5]) } : {}),
+        allegation: safeText(row[offset + 5 + Number(hasPersonGroup)]),
+        result: normalizeResult(row[offset + 6 + Number(hasPersonGroup)]),
+        action: safeText(row[offset + 7 + Number(hasPersonGroup)]),
       }
 
       if (!importedCase.date && !importedCase.target) {
         continue
       }
 
+      if (hasPersonGroup && importedCase.personGroup && !knownGroupNames.includes(importedCase.personGroup)) {
+        throw new Error(`แถว ${rowIndex + 2}: ไม่พบกลุ่มบุคคล "${importedCase.personGroup}" ในฐานข้อมูลกลาง`)
+      }
       const key = caseKey(importedCase)
       const positions = previous.get(key) || []
 
@@ -1857,7 +2254,7 @@ export default forwardRef(function Section12Editor({
   const capture = async index => {
     const node = pageRefs.current[index]
 
-    if (!node || loading || error) {
+    if (!node || loading || error || (index === 1 && (groupsLoading || groupsError))) {
       throw new Error(
         'หน้ารายงานหัวข้อ 12 ยังไม่พร้อม'
       )
@@ -1946,6 +2343,8 @@ export default forwardRef(function Section12Editor({
       !loading &&
       !saving &&
       !error &&
+      !groupsLoading &&
+      !groupsError &&
       validReport,
 
     hasData: () =>
@@ -1971,16 +2370,17 @@ export default forwardRef(function Section12Editor({
 
   const pageLabels = [
     '01 · สถิติรายปี',
+    '02 · Dashboard กลุ่มบุคคล',
     ...Array.from(
       { length: casePages },
       (_, i) =>
-        `${String(i + 2).padStart(2, '0')} · เคส ${i + 1}/${casePages}`
+        `${String(i + 3).padStart(2, '0')} · เคส ${i + 1}/${casePages}`
     ),
   ]
 
   const showEditPanel = panel => {
     setEditPanel(panel)
-    setActivePage(panel === 0 ? 0 : 1)
+    setActivePage(panel === 0 ? 0 : 2)
   }
 
   // ========================================
@@ -1997,7 +2397,7 @@ export default forwardRef(function Section12Editor({
             <span>หัวข้อ 12</span>
             <h3>รายงานการตรวจจับใบหน้า</h3>
             <p>
-              แก้ไขข้อมูลแยก 2 หน้า บันทึกข้อมูลพร้อมกัน
+              แก้ไขข้อมูลสถิติและรายการเคส · Dashboard คำนวณอัตโนมัติ
             </p>
 
             <div className="s12-edit-page-switch" role="group" aria-label="เลือกหน้าแก้ไขหัวข้อ 12">
@@ -2016,13 +2416,45 @@ export default forwardRef(function Section12Editor({
                 aria-pressed={editPanel === 1}
                 onClick={() => showEditPanel(1)}
               >
-                <span>หน้า 2</span>
+                <span>หน้า 3+</span>
                 <small>รายการเคส / ภาพ</small>
               </button>
             </div>
           </div>
 
           <div className="s12-side-body">
+        {isAdmin && <section className="s12p-group-admin">
+          <button type="button" className="s12p-group-admin-toggle" onClick={() => setShowGroupManager(value => !value)}>
+            <span>⚙ จัดการกลุ่มบุคคล (ทุก สภ.)</span><span>{showGroupManager ? '▴' : '▾'}</span>
+          </button>
+          {showGroupManager && <div className="s12p-group-admin-panel">
+            <p>ใช้ร่วมกันทุกศูนย์ · นำออก/เปิดกลับได้ · ลบถาวรเฉพาะกลุ่มที่ไม่เคยมีข้อมูลในรายงาน</p>
+            <div className="s12p-group-admin-add">
+              <input type="text" value={newGroupName} maxLength={100}
+                placeholder="ชื่อกลุ่มบุคคลใหม่" onChange={e => setNewGroupName(e.target.value)} />
+              <button type="button" disabled={groupActionBusy || groupsLoading || !!groupsError}
+                onClick={() => changeGroupCatalog('add')}>+ เพิ่ม</button>
+            </div>
+            <div className="s12p-group-admin-items">
+              {personGroupRows.map(row => <div key={row.id} className={!row.is_active ? 'inactive' : ''}>
+                <span title={row.name}>{row.name}</span>
+                <button type="button" disabled={groupActionBusy || groupsLoading}
+                  onClick={() => changeGroupCatalog(row.is_active ? 'deactivate' : 'activate', row)}>
+                  {row.is_active ? 'นำออก' : 'เปิดกลับ'}
+                </button>
+                {!row.is_active && <button type="button" className="s12p-group-admin-delete"
+                  title="ลบถาวรเฉพาะกลุ่มที่ไม่ถูกใช้ในรายงานย้อนหลัง"
+                  disabled={groupActionBusy || groupsLoading || !!groupsError}
+                  onClick={() => changeGroupCatalog('delete', row)}>
+                  ลบถาวร
+                </button>}
+              </div>)}
+            </div>
+            {groupActionMessage && <p className="s12p-group-admin-status">{groupActionMessage}</p>}
+          </div>}
+        </section>}
+        {groupsError && <p className="s12p-group-admin-error">{groupsError}</p>}
+        {groupsLoading && <p className="s12-hint">กำลังโหลดกลุ่มบุคคลส่วนกลาง...</p>}
             {editPanel === 0 && (
               <div className="s12-edit-panel-content">
                 <h4>หน้า 1 · สถิติรายปี / Excel</h4>
@@ -2126,7 +2558,7 @@ export default forwardRef(function Section12Editor({
 
             {editPanel === 1 && (
               <div className="s12-edit-panel-content">
-                <h4>หน้า 2 · รายการแจ้งเตือน / ภาพใบหน้า</h4>
+                <h4>หน้า 3+ · รายการแจ้งเตือน / ภาพใบหน้า</h4>
 
                 <section className="s12-past-stats-editor">
                   <div className="s12-past-stats-heading">
@@ -2278,6 +2710,7 @@ export default forwardRef(function Section12Editor({
                         ['checkpoint', 'ด่านตรวจ'],
                         ['district', 'อำเภอ'],
                         ['target', 'ชื่อเป้าหมาย'],
+                        ['personGroup', 'กลุ่มบุคคล'],
                         ['allegation', 'คดี/พฤติการณ์'],
                         ['action', 'ผลการดำเนินการ'],
                       ].map(([key, title]) => (
@@ -2286,7 +2719,16 @@ export default forwardRef(function Section12Editor({
                           className="s12-label"
                         >
                           {title}
-                          <input
+                          {key === 'personGroup' ? (
+                            <select value={c.personGroup || ''} disabled={groupsLoading || !!groupsError}
+                              onChange={e => editCase(c.id, key, e.target.value)}>
+                              <option value="">เลือกกลุ่มบุคคล</option>
+                              {activeGroupNames.map(name => <option key={name} value={name}>{name}</option>)}
+                              {!!c.personGroup && !activeGroupNames.includes(c.personGroup) && (
+                                <option value={c.personGroup}>{c.personGroup} (ข้อมูลเดิม)</option>
+                              )}
+                            </select>
+                          ) : <input
                             type="text"
                             value={c[key] || ''}
                             onChange={e =>
@@ -2304,7 +2746,7 @@ export default forwardRef(function Section12Editor({
                               }
                             }}
                             placeholder={key === 'time' ? '06.00 น.' : ''}
-                          />
+                          />}
                         </label>
                       ))}
 
@@ -2568,6 +3010,11 @@ export default forwardRef(function Section12Editor({
                   year={year}
                   annual={displayAnnual}
                 />
+              ) : i === 1 ? (
+                <PersonDashboard center={center} month={month} year={year}
+                  monthCount={cases.length} unmatchedCount={unmatchedCount} matchedCount={matchedCount}
+                  groupStats={groupStats} allGroupStats={groupStats} part={1} totalParts={1}
+                  ungroupedCount={ungroupedCount} groupsReady={!groupsLoading && !groupsError} />
               ) : (
                 <PageCases
                   center={center}
@@ -2575,7 +3022,7 @@ export default forwardRef(function Section12Editor({
                   year={year}
                   cases={cases}
                   stats={stats}
-                  page={i}
+                  page={i - 1}
                   pages={casePages}
                 />
               )}
