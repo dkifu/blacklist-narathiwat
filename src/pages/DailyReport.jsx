@@ -12,6 +12,7 @@ import {
   Clock3,
   FileText,
   Wrench,
+  ClipboardCheck,
 } from 'lucide-react'
 
 
@@ -24,6 +25,7 @@ import CctvRepairOrders from './daily/CctvRepairOrders'
 import TccDashboardFrame from './daily/TccDashboardFrame'
 import CctvRequests from './daily/CctvRequests'
 import CctvRequestsDashboard from './daily/CctvRequestsDashboard'
+import DailyChecklist from './daily/DailyChecklist' // DAILY_SUPERVISOR_CHECKLIST_V1
 import './DailyReport.css' // CCTV_REQUESTS_V1
 
 /* =========================================
@@ -83,6 +85,10 @@ function DailyReport({ profile }) {
   /* =========================
      เปิดรายงานย่อย
   ========================= */
+
+  if (activeReport === 'daily-checklist') {
+    return <DailyChecklist profile={profile} onBack={() => setActiveReport(null)} />
+  }
 
   if (activeReport === 'cctv') {
 
@@ -937,7 +943,22 @@ function DailyReport({ profile }) {
               </button>
 
 
+              
+          {(profile?.role === 'admin' || profile?.role === 'supervisor' ||
+            (profile?.role === 'center' && [1,2,4,7,8,9].includes(Number(profile?.center_id)))) && (
+            <button type="button" className="daily-hub-card"
+              style={{gridColumn:'1 / -1'}}
+              onClick={() => setActiveReport('daily-checklist')}>
+              <div className="daily-hub-card-icon"><ClipboardCheck size={28} /></div>
+              <div className="daily-hub-card-content">
+                <span className="daily-hub-card-number">SUPERVISOR CHECKLIST</span>
+                <h3>ตรวจสอบการปฏิบัติงานประจำวัน</h3>
+                <p>ตรวจงาน 3 กะ แนบภาพ บันทึกผล และติดตามความครบถ้วน</p>
               </div>
+              <div className="daily-hub-card-arrow"><ChevronRight size={22} /></div>
+            </button>
+          )}
+</div>
 
 
               
