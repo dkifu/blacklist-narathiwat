@@ -474,6 +474,9 @@ export default function TechnicianRepair({ profile }) {
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState('')
 
+  // REPAIR_ADMIN_QUICK_DELETE_CANCELLED_V1
+  const quickDeleteCancelled = isAdmin && deleteTarget?.status === 'cancelled'
+
 
   // หน้ารายงานใช้ข้อมูลที่อ่านได้ตาม RLS ของผู้ใช้ปัจจุบันเท่านั้น
   const [repairView, setRepairView] = useState('orders')
@@ -637,9 +640,109 @@ export default function TechnicianRepair({ profile }) {
         ['วันที่กล้องดับ', 18], ['กำหนด SLA 72 ชม.', 18], ['สถานะ', 13], ['วันที่ซ่อมเสร็จ', 18],
         ['ช่างผู้ปฏิบัติงาน', 19], ['กล้องดับ (ตัว)', 11], ['ใช้งานได้ (ตัว)', 12], ['ยังใช้ไม่ได้ (ตัว)', 14],
         ['ผล SLA', 13],
+        ['ปัญหา', 42], ['วิธีแก้', 48],
       ]
+      /* REPAIR_LOGBOOK_PROBLEM_FIX_V1 */
       const baseCount = baseHeaders.length
-      const totalCols = baseCount + EQUIPMENT.length * 2
+      const slaColumn = baseHeaders.findIndex(x => x[0] === 'ผล SLA') + 1
+      const problemColumn = baseHeaders.findIndex(x => x[0] === 'ปัญหา') + 1
+      const fixColumn = baseHeaders.findIndex(x => x[0] === 'วิธีแก้') + 1
+      /* REPAIR_LOGBOOK_FIXED_ROW_HEIGHT_V1 */
+      const DATA_ROW_HEIGHT = 42 // points; three compact lines at 10 pt
+      const DETAIL_FONT_SIZE = 10
+      const MIN_DETAIL_FONT_SIZE = 5
+      const detailCanvas = document.createElement('canvas')
+      const detailContext = detailCanvas.getContext('2d')
+      const wordSegmenter = typeof Intl.Segmenter === 'function'
+        ? new Intl.Segmenter('th', { granularity: 'word' }) : null
+      const graphemeSegmenter = typeof Intl.Segmenter === 'function'
+        ? new Intl.Segmenter('th', { granularity: 'grapheme' }) : null
+      const segments = (value, segmenter) => segmenter
+        ? Array.from(segmenter.segment(value), part => part.segment)
+        : null
+      const estimateDetailLines = (paragraphs, widthPx, size) => {
+        const fontPx = size * 96 / 72
+        if (detailContext) detailContext.font = `${size}pt Tahoma, sans-serif`
+        const measure = text => detailContext
+          ? detailContext.measureText(text).width
+          : Array.from(text.replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, '')).length * fontPx * 0.65
+        let lines = 0
+        for (const paragraph of paragraphs) {
+          let current = ''
+          lines += 1
+          const tokens = segments(paragraph, wordSegmenter) || paragraph.match(/\s+|\S+/g) || []
+          for (const token of tokens) {
+            if (measure(current + token) <= widthPx) {
+              current += token
+              continue
+            }
+            if (current.trim()) {
+              lines += 1
+              current = ''
+            }
+            if (!token.trim()) continue
+            if (measure(token) <= widthPx) {
+              current = token.trimStart()
+              continue
+            }
+            // A single long word/identifier may also wrap within a word.
+            for (const part of segments(token, graphemeSegmenter) || Array.from(token)) {
+              if (current && measure(current + part) > widthPx) {
+                lines += 1
+                current = ''
+              }
+              current += part
+            }
+          }
+        }
+        return lines
+      }
+      const fitDetailFont = (value, columnWidth) => {
+        const paragraphs = String(value ?? '').split(/\r\n|\r|\n/)
+        // Excel column units are approximately 7px per unit at 96dpi.
+        // Reserve a little extra space for Excel/font rendering differences.
+        const widthPx = Math.max(20, Math.floor(columnWidth * 7 * 0.94) - 8)
+        for (let size = DETAIL_FONT_SIZE; size >= MIN_DETAIL_FONT_SIZE; size -= 0.5) {
+          const lines = estimateDetailLines(paragraphs, widthPx, size)
+          // Retain intentional newlines; if there are more than 3, reduce font
+          // enough for their physical height where possible, without editing text.
+          const maxLines = paragraphs.length > 3
+            ? Math.max(3, Math.floor((DATA_ROW_HEIGHT - 4) / (size * 1.3))) : 3
+          if (lines <= maxLines && lines * size * 1.3 <= DATA_ROW_HEIGHT - 3) return size
+        }
+        return MIN_DETAIL_FONT_SIZE
+      }
+      /* REPAIR_LOGBOOK_SPARE_SN_V1 */
+      const equipmentEnd = baseCount + EQUIPMENT.length * 2
+      const cleanSerial = value => String(value ?? '').trim()
+      const hasNewSerial = value => Boolean(value) && !/^[-–—]+$/.test(value)
+      const serialLines = value => String(value ?? '').split(/\r\n|\r|\n/)
+      const replacementPairs = order => {
+        if (order.status !== 'closed' || !Array.isArray(order.equipment_items)) return []
+        const pairs = []
+        for (const item of order.equipment_items) {
+          if (!item || typeof item !== 'object') continue
+          // Prefer the per-device records; legacy multiline fields retain positional pairing.
+          const oldLines = serialLines(item.old_sn)
+          const newLines = serialLines(item.new_sn)
+          const structured = Array.isArray(item.serial_numbers) && item.serial_numbers.length
+            ? item.serial_numbers : null
+          const count = structured ? structured.length : Math.max(oldLines.length, newLines.length)
+          for (let i = 0; i < count; i++) {
+            const oldSN = cleanSerial(structured ? (structured[i]?.old_sn ?? oldLines[i]) : oldLines[i])
+            const newSN = cleanSerial(structured ? (structured[i]?.new_sn ?? newLines[i]) : newLines[i])
+            // Failed/reset-only items and placeholder new serials are not replacements.
+            if (hasNewSerial(newSN)) pairs.push({ newSN, oldSN })
+          }
+        }
+        return pairs
+      }
+      const sparePairsByRow = reportRows.map(replacementPairs)
+      // REPAIR_LOGBOOK_DYNAMIC_SPARE_V1: maximum among exported orders; no minimum.
+      const spareCount = sparePairsByRow.reduce((max, pairs) => Math.max(max, pairs.length), 0)
+      const totalCols = equipmentEnd + spareCount * 2
+      if (totalCols > 16384) throw new Error('จำนวนคอลัมน์เกินขีดจำกัด Excel')
+      const spareWidth = 23
       const dark = '20334D'
       const blue = '254A6F'
       // หัวอุปกรณ์แต่ละประเภทใช้โทนสีประจำกลุ่ม; light / alt เป็นสีแถวข้อมูล
@@ -800,7 +903,7 @@ export default function TechnicianRepair({ profile }) {
       // ลดคอลัมน์อุปกรณ์ที่เป็นตัวเลขให้กระชับ แยกตามชนิดย่อย
       // เสีย (ชิ้น) = 8 / ค้าง-Reset = 11
       // ทุกคอลัมน์อุปกรณ์กว้างเท่ากัน
-      for (let i = baseCount + 1; i <= totalCols; i++) {
+      for (let i = baseCount + 1; i <= equipmentEnd; i++) {
         sheet.getColumn(i).width = 8
       }
 
@@ -821,6 +924,31 @@ export default function TechnicianRepair({ profile }) {
         })
       })
       splitTotalsRow.height = 48
+
+      // Spare group: rows 3–4 title, row 5 pair number, row 6 New/Old S/N.
+      const spareBorder = { top: reportGridLine, bottom: reportGridLine,
+        left: reportPairLine, right: reportPairLine }
+      const spareHeaderStyle = (cell, value, color, ink, size = 10) => {
+        cell.value = value
+        cell.fill = bg(color)
+        cell.font = { name: 'Tahoma', size, bold: true, color: { argb: `FF${ink}` } }
+        cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+        cell.border = spareBorder
+      }
+      if (spareCount > 0) {
+        sheet.mergeCells(3, equipmentEnd + 1, 4, totalCols)
+        spareHeaderStyle(sheet.getCell(3, equipmentEnd + 1), 'การเปลี่ยน Spare', '527846', 'FFFFFF', 13)
+      }
+      for (let i = 0; i < spareCount; i++) {
+        const col = equipmentEnd + i * 2 + 1
+        const groupColor = i % 2 ? 'DCE9D3' : 'E7EFDF'
+        sheet.mergeCells(5, col, 5, col + 1)
+        spareHeaderStyle(sheet.getCell(5, col), `เปลี่ยน Spare ${i + 1}`, groupColor, '385C31')
+        spareHeaderStyle(sheet.getCell(6, col), 'New S/N', groupColor, '385C31')
+        spareHeaderStyle(sheet.getCell(6, col + 1), 'Old S/N', groupColor, '385C31')
+        sheet.getColumn(col).width = spareWidth
+        sheet.getColumn(col + 1).width = spareWidth
+      }
 
       reportRows.forEach((order, rowIndex) => {
         const outage = bangkokDate(order.outage_date, order.outage_time)
@@ -845,28 +973,50 @@ export default function TechnicianRepair({ profile }) {
           completed ? (order.repair_usable_count ?? '') : '',
           completed ? (order.repair_unusable_count ?? '') : '',
           completed ? (order.repair_sla_exceeded ? 'เกิน SLA' : 'ภายใน SLA') : 'รอผลซ่อม',
+          reportSafeExcelText(completed ? (order.repair_problem_found || '—') : 'รอผลซ่อม'),
+          reportSafeExcelText(completed ? (order.repair_fix_method || '—') : 'รอผลซ่อม'),
           ...EQUIPMENT.flatMap(name => {
             const counts = reportEquipmentCounts(order, name)
             return [counts.damaged ? counts.damaged : '', counts.stuck ? counts.stuck : '']
           }),
+          ...Array.from({ length: spareCount }, (_, i) => {
+            const pair = sparePairsByRow[rowIndex][i]
+            // Explicit Excel string values preserve zeros/long IDs and are not formulas.
+            return [pair?.newSN ?? '', pair?.oldSN ?? '']
+          }).flat(),
         ]
         const row = sheet.addRow(values)
-        row.height = 29
+        row.height = DATA_ROW_HEIGHT
         row.alignment = { vertical: 'middle' }
         row.eachCell({ includeEmpty: true }, (cell, col) => {
           cell.font = { name: 'Tahoma', size: 10, color: { argb: 'FF243A50' } }
+          if (col > equipmentEnd) {
+            const pairIndex = Math.floor((col - equipmentEnd - 1) / 2)
+            const fills = pairIndex % 2 ? ['E8F0E1', 'F2F6EE'] : ['EFF4E9', 'F8FAF6']
+            cell.fill = bg(fills[rowIndex % 2])
+            cell.border = spareBorder
+            cell.numFmt = '@'
+            cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
+            cell.font = { ...cell.font, size: fitDetailFont(cell.value, spareWidth) }
+            return
+          }
           const equipmentIndex = col > baseCount ? Math.floor((col - baseCount - 1) / 2) : -1
           const palette = equipmentIndex >= 0 ? equipmentPalette[equipmentIndex % equipmentPalette.length] : null
           cell.fill = bg(palette ? palette[rowIndex % 2 ? 2 : 1] : (rowIndex % 2 ? 'F2F6FA' : 'FFFFFF'))
           cell.border = col > baseCount
             ? reportEquipmentBorder(col)
             : { bottom: thinBorder, right: thinBorder }
-          cell.alignment = { vertical: 'middle', horizontal: col > baseCount ? 'center' : 'left', wrapText: false }
+          const isDetailColumn = col === problemColumn || col === fixColumn
+          cell.alignment = { vertical: 'middle', horizontal: col > baseCount ? 'center' : 'left',
+            wrapText: isDetailColumn }
+          if (isDetailColumn) {
+            cell.font = { ...cell.font, size: fitDetailFont(cell.value, sheet.getColumn(col).width) }
+          }
         })
         const statusCell = row.getCell(7)
         statusCell.font = { name: 'Tahoma', size: 10, bold: true, color: { argb: completed ? 'FF16754E' : order.status === 'cancelled' ? 'FFA13030' : 'FF996315' } }
         if (completed && order.repair_sla_exceeded) {
-          row.getCell(baseCount).font = { name: 'Tahoma', size: 10, bold: true, color: { argb: 'FFC12338' } }
+          row.getCell(slaColumn).font = { name: 'Tahoma', size: 10, bold: true, color: { argb: 'FFC12338' } }
         }
       })
       sheet.autoFilter = { from: { row: 6, column: 1 }, to: { row: 6, column: totalCols } }
@@ -1844,9 +1994,16 @@ const openSavedPrint = async (order) => {
 
     const ticket = ticketLabel(deleteTarget)
 
+    // Cancelled orders: the dialog button itself is the confirmation.
+    // Keep the existing RPC contract and audit reason.
+    const confirmation = quickDeleteCancelled ? ticket : deleteConfirm.trim()
+    const reason = quickDeleteCancelled
+      ? 'ผู้ดูแลระบบลบใบงานที่ยกเลิกแล้ว (ยืนยันการลบถาวร)'
+      : deleteReason.trim()
+
     if (
-      deleteConfirm.trim() !== ticket ||
-      deleteReason.trim().length < 10
+      confirmation !== ticket ||
+      reason.length < 10
     ) {
       setDeleteError(
         'ระบุเหตุผลอย่างน้อย 10 ตัวอักษรและพิมพ์เลขใบงานให้ตรงกัน'
@@ -1855,6 +2012,7 @@ const openSavedPrint = async (order) => {
     }
 
     if (
+      !quickDeleteCancelled &&
       !window.confirm(
         `ยืนยันลบถาวร ${ticket}?\n` +
         'ลบแล้วกู้คืนผ่านเว็บไม่ได้'
@@ -1871,8 +2029,8 @@ const openSavedPrint = async (order) => {
         'cctv_repair_admin_hard_delete_cancelled',
         {
           p_order_id: deleteTarget.id,
-          p_confirmation: deleteConfirm.trim(),
-          p_reason: deleteReason.trim(),
+          p_confirmation: confirmation,
+          p_reason: reason,
         }
       )
 
@@ -3373,34 +3531,42 @@ const openSavedPrint = async (order) => {
                 </div>
               )}
 
-              <label>
-                1. เหตุผลการลบ (อย่างน้อย 10 ตัวอักษร)
-                <textarea
-                  rows={3}
-                  value={deleteReason}
-                  disabled={deleteBusy}
-                  onChange={e =>
-                    setDeleteReason(e.target.value)
-                  }
-                />
-              </label>
+              {quickDeleteCancelled ? (
+                <p className="tech-muted">
+                  ยืนยันลบใบงานที่ยกเลิกแล้ว {ticketLabel(deleteTarget)} ถาวรหรือไม่?
+                </p>
+              ) : (
+                <>
+                  <label>
+                    1. เหตุผลการลบ (อย่างน้อย 10 ตัวอักษร)
+                    <textarea
+                      rows={3}
+                      value={deleteReason}
+                      disabled={deleteBusy}
+                      onChange={e =>
+                        setDeleteReason(e.target.value)
+                      }
+                    />
+                  </label>
 
-              <label>
-                2. พิมพ์เลขใบงาน{' '}
-                {ticketLabel(deleteTarget)}
-                {' '}เพื่อยืนยัน
-                <input
-                  value={deleteConfirm}
-                  disabled={deleteBusy}
-                  onChange={e =>
-                    setDeleteConfirm(e.target.value)
-                  }
-                />
-              </label>
+                  <label>
+                    2. พิมพ์เลขใบงาน{' '}
+                    {ticketLabel(deleteTarget)}
+                    {' '}เพื่อยืนยัน
+                    <input
+                      value={deleteConfirm}
+                      disabled={deleteBusy}
+                      onChange={e =>
+                        setDeleteConfirm(e.target.value)
+                      }
+                    />
+                  </label>
 
-              <p className="tech-muted">
-                3. ระบบจะถามยืนยันอีกครั้งก่อนลบจริง
-              </p>
+                  <p className="tech-muted">
+                    3. ระบบจะถามยืนยันอีกครั้งก่อนลบจริง
+                  </p>
+                </>
+              )}
             </div>
 
             <footer className="tech-dialog-foot">
@@ -3417,15 +3583,17 @@ const openSavedPrint = async (order) => {
               <button
                 disabled={
                   deleteBusy ||
-                  deleteReason.trim().length < 10 ||
-                  deleteConfirm.trim() !==
-                    ticketLabel(deleteTarget)
+                  !canHardDelete(deleteTarget) ||
+                  (!quickDeleteCancelled && (
+                    deleteReason.trim().length < 10 ||
+                    deleteConfirm.trim() !== ticketLabel(deleteTarget)
+                  ))
                 }
                 type="button"
                 className="tech-btn-delete"
                 onClick={submitHardDelete}
               >
-                ลบถาวร
+                {deleteBusy ? 'กำลังลบ...' : quickDeleteCancelled ? 'ยืนยันลบถาวร' : 'ลบถาวร'}
               </button>
             </footer>
           </section>
