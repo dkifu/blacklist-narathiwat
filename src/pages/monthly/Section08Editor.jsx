@@ -28,6 +28,7 @@ const MONTHS_TH = [
 
 const getStationName = (center) => {
   const name = String(center?.name || '').trim()
+  if (Number(center?.id) === 10 || name === 'ศปก.ตร.สน.' || /(?:ศูนย์\s*)?\u0e28\u0e0a\u0e15\.?/gu.test(name)) return 'ศปก.ตร.สน.'
 
   if (name.includes('สุไหงโกลก')) return 'สภ.สุไหงโกลก'
   if (name.includes('ตากใบ')) return 'สภ.ตากใบ'
@@ -134,15 +135,15 @@ export default forwardRef(function Section08Editor({
 
           setLines({
             line1: typeof data.content.line1 === 'string'
-              ? data.content.line1
+              ? data.content.line1.replace(/(?:สภ\.)?(?:ศูนย์\s*)?\u0e28\u0e0a\u0e15\.?/gu, 'ศปก.ตร.สน.')
               : defaults.line1,
 
             line2: typeof data.content.line2 === 'string'
-              ? data.content.line2
+              ? data.content.line2.replace(/(?:สภ\.)?(?:ศูนย์\s*)?\u0e28\u0e0a\u0e15\.?/gu, 'ศปก.ตร.สน.')
               : defaults.line2,
 
             line3: typeof data.content.line3 === 'string'
-              ? data.content.line3
+              ? data.content.line3.replace(/(?:สภ\.)?(?:ศูนย์\s*)?\u0e28\u0e0a\u0e15\.?/gu, 'ศปก.ตร.สน.')
               : defaults.line3,
           })
         }

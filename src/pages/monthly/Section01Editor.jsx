@@ -27,7 +27,7 @@ const CENTER_STATION_MAP = {
   'ศูนย์ปัตตานี': 'สภ.ปัตตานี',
   'ศูนย์หาดใหญ่': 'สภ.หาดใหญ่',
   'ศูนย์เบตง': 'สภ.เบตง',
-  'ศูนย์ศชต.':
+  'ศปก.ตร.สน.':
     'ศูนย์ปฏิบัติการสำนักงานตำรวจแห่งชาติส่วนหน้า',
 }
 
@@ -667,6 +667,14 @@ const Section01Editor = forwardRef(
             return
           }
 
+            // Normalize legacy text from saved covers, not storage paths.
+            for (const key of ['reportTitle', 'description', 'stationName',
+              'organizationName', 'organizationNameEn', 'headerNameTh',
+              'headerNameEn', 'slogan', 'footerLeft', 'footerCenter', 'footerRight']) {
+              if (typeof nextForm[key] === 'string') {
+                nextForm = { ...nextForm, [key]: nextForm[key].replace(/(?:ศูนย์\s*)?\u0e28\u0e0a\u0e15\.?/gu, 'ศปก.ตร.สน.') }
+              }
+            }
             setForm(nextForm)
             setLogo(nextLogo)
             setHeaderLogo(nextHeaderLogo)

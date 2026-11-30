@@ -241,7 +241,7 @@ export default function SctCombinedSection({ entries, sectionNo, month, year, on
     <section className="sct-combined-section">
       <header className="sct-combined-heading">
         <div>
-          <span>ศชต. · รายงานรวมทุกศูนย์</span>
+          <span>ศปก.ตร.สน. · รายงานรวมทุกศูนย์</span>
           <h4>หัวข้อ {two(sectionNo)} — ข้อมูลรวมของ {entries.length} ศูนย์</h4>
           <p>ข้อมูลต้นฉบับแยกตามศูนย์ กด “ดูรายศูนย์” เพื่อตรวจรายละเอียดในหน้าเดิม</p>
         </div>
@@ -264,7 +264,7 @@ export default function SctCombinedSection({ entries, sectionNo, month, year, on
               {[7, 11].includes(sectionNo)
                 ? 'หัวข้อนี้เป็นภาพหรือเอกสาร ใช้วิธีรวบรวมต้นฉบับโดยไม่แก้ไขหรือบวกจำนวนหน้าเข้ากับข้อมูลสถิติ'
                 : sectionNo === 8
-                  ? 'หน้าคั่นภาคผนวกจะใช้ของศชต.เพียงครั้งเดียวในไฟล์ PDF รวม'
+                  ? 'หน้าคั่นภาคผนวกจะใช้ของศปก.ตร.สน.เพียงครั้งเดียวในไฟล์ PDF รวม'
                   : 'ยังไม่พบตัวเลขที่ยืนยันได้จากข้อมูลที่บันทึกไว้'}
             </p>
           )}

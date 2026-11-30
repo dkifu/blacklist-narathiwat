@@ -97,7 +97,7 @@ const REPORT_SECTIONS = [
     detail: 'สรุป Face Detection และการแจ้งเตือน',
   },
 ]
-// Reporting centers included in the ศชต. consolidated monthly report.
+// Reporting centers included in the ศปก.ตร.สน. consolidated monthly report.
 const SCT_CENTER_ID = 10
 const SCT_SOURCE_CENTER_IDS = new Set([1, 2, 4, 7, 8, 9])
 // SCT_STATUS_ALL_CENTERS_V2 — six fixed sources for the public completeness board.
@@ -114,7 +114,7 @@ const SCT_STATUS_CENTERS = [
 const SCT_REQUIRED_SECTIONS = REPORT_SECTIONS.filter(section => section.id !== 1)
 const isSctCenter = center =>
   Number(center?.id) === SCT_CENTER_ID ||
-  /ศชต\.|ศูนย์ปฏิบัติการสำนักงานตำรวจแห่งชาติส่วนหน้า/u.test(center?.name || '')
+  /\u0e28\u0e0a\u0e15\.|ศปก\.ตร\.สน\.|ศูนย์ปฏิบัติการสำนักงานตำรวจแห่งชาติส่วนหน้า/u.test(center?.name || '')
 const sctHasSection = (item, id) =>
   !!item?.report && (id === 8 || item.savedIds.includes(id))
 const sctSectionLabel = (id) => String(id).padStart(2, '0')
@@ -462,7 +462,7 @@ function MonthlyReport({ profile }) {
   }, [selectedCenterId, month, year])
 
   // The consolidated report is computed from the six source-center reports.
-  // Never insert or modify their source rows when viewing as ศชต.
+  // Never insert or modify their source rows when viewing as ศปก.ตร.สน.
   useEffect(() => {
     let active = true
     if (!selectedCenterId) {
@@ -505,7 +505,7 @@ function MonthlyReport({ profile }) {
       } catch (error) {
         if (active) {
           setSctEntries([])
-          setSctError(error.message || 'ไม่สามารถตรวจสอบรายงานรวมของศชต.ได้')
+          setSctError(error.message || 'ไม่สามารถตรวจสอบรายงานรวมของศปก.ตร.สน.ได้')
         }
       } finally {
         if (active) setSctLoading(false)
@@ -515,7 +515,7 @@ function MonthlyReport({ profile }) {
     return () => { active = false }
   }, [selectedCenterId, centers, month, year, sctRefresh])
   // Build a single report dataset from six source centers.
-  // No changes are persisted into ศชต. or source-center rows.
+  // No changes are persisted into ศปก.ตร.สน. or source-center rows.
   useEffect(() => {
     let live = true
     setSctMergedData(null)
@@ -552,7 +552,12 @@ function MonthlyReport({ profile }) {
       setLoadingCenters(false)
       return
     }
-    const rows = data || []
+    // Keep the database identifier and code; normalize the display name only.
+    const rows = (data || []).map(center =>
+      Number(center.id) === SCT_CENTER_ID
+        ? { ...center, name: 'ศปก.ตร.สน.' }
+        : center
+    )
     setCenters(rows)
     if (isCenter && profile?.center_id) {
       setSelectedCenterId(String(profile.center_id))
@@ -823,7 +828,7 @@ function MonthlyReport({ profile }) {
   }
   const displayReport = combinedView ? virtualSctReport
     : isSctMode && selectedSection !== 1 ? sctDetailEntry?.report || null : currentReport
-  const displayCenter = combinedView ? (selectedCenter || {id: SCT_CENTER_ID, name: 'ศูนย์ศชต.', code: 'SCT'})
+  const displayCenter = combinedView ? (selectedCenter || {id: SCT_CENTER_ID, name: 'ศปก.ตร.สน.', code: 'SCT'})
     : isSctMode && selectedSection !== 1 ? sctDetailEntry?.center || null : selectedCenter
   const canEditSection = canEdit && (!isSctMode || selectedSection === 1)
   const exportEntry = sctEntries.find(entry =>
@@ -1186,7 +1191,7 @@ function MonthlyReport({ profile }) {
           <h2>รายงานประจำเดือน</h2>
           <p>
             จัดทำ ตรวจสอบ และรวบรวมรายงานประจำเดือน
-            {isSctMode ? 'ศชต.รวบรวมข้อมูลจาก 6 ศูนย์บนรายงานเดิม' : 'แยกตามศูนย์'}
+            {isSctMode ? 'ศปก.ตร.สน.รวบรวมข้อมูลจาก 6 ศูนย์บนรายงานเดิม' : 'แยกตามศูนย์'}
           </p>
         </div>
         <div className="monthly-report-header-actions">
@@ -1211,7 +1216,7 @@ function MonthlyReport({ profile }) {
             }
           >
             {canEdit
-              ? (isSctMode ? 'แก้ไขหน้าปกศชต.ได้' : 'สามารถแก้ไขรายงานนี้')
+              ? (isSctMode ? 'แก้ไขหน้าปกศปก.ตร.สน.ได้' : 'สามารถแก้ไขรายงานนี้')
               : 'ดูรายงานอย่างเดียว'}
           </div>
         </div>
@@ -1474,7 +1479,7 @@ function MonthlyReport({ profile }) {
           ) : (
             <div className="monthly-fixed-value">
               {selectedCenter?.name ||
-                profile?.agency ||
+                (profile?.agency || '').replace(/(?:ศูนย์\s*)?\u0e28\u0e0a\u0e15\.?/gu, 'ศปก.ตร.สน.') ||
                 'ศูนย์ของคุณ'}
             </div>
           )}
@@ -1642,7 +1647,7 @@ function MonthlyReport({ profile }) {
                 savedSectionIdSet.has(section.id)
                   ? 'has-data'
                   : '',
-                // SCT_MONTHLY_SIDEBAR_SCT_ONLY_V3 — sidebar badge only in ศชต. mode
+                // SCT_MONTHLY_SIDEBAR_SCT_ONLY_V3 — sidebar badge only in ศปก.ตร.สน. mode
                 isSctMode && section.id !== 1
                   ? 'sct-progress-item'
                   : '',

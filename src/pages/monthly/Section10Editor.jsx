@@ -1011,7 +1011,7 @@ function TimelinePage({month,year,groups,blocks,part,totalParts}) {
     return () => { active = false }
   }, [blocks])
   return <div ref={root} className="s10-paper s10-timeline-paper s10-adaptive-paper">
-    <div className="s10-heading"><h2>Timeline การแจ้งเตือนรถบัญชีดำซ้ำ</h2><p>ศชต. · รวม 6 ศูนย์ · ประจำเดือน {MONTHS[month-1]} {year} · หน้า {part}/{totalParts}</p></div>
+    <div className="s10-heading"><h2>Timeline การแจ้งเตือนรถบัญชีดำซ้ำ</h2><p>ศปก.ตร.สน. · รวม 6 ศูนย์ · ประจำเดือน {MONTHS[month-1]} {year} · หน้า {part}/{totalParts}</p></div>
     <div className="s10-timeline-kpi"><div>รถที่พบซ้ำ <b>{formatNum(groups.length)} คัน</b></div><div>แจ้งเตือนรวม <b>{formatNum(groups.reduce((n,g)=>n+g.events.length,0))} ครั้ง</b></div><div>พบข้ามศูนย์ <b>{formatNum(groups.filter(g=>g.centers>1).length)} คัน</b></div></div>
     <div className="s10-timeline-legend">{Object.entries(TIMELINE_CENTERS).map(([id,[name,color]])=><span key={id} style={{color}}><i style={{background:color}}/>{name}</span>)}</div>
     {!blocks.length && <div className="s10-timeline-empty">ไม่พบรถที่มีการแจ้งเตือนซ้ำในข้อมูลที่บันทึกไว้</div>}
@@ -1811,7 +1811,7 @@ const downloadPng = async () => {
           <span className={`s10-switch-track ${detailsEnabled ? 'on' : ''}`}><i /></span>
         </button>}
         {!detailsReady && <p className="s10-hint">ยังไม่สามารถตรวจสอบการตั้งค่ากลางได้</p>}
-        {timelineAdmin && <button type="button" role="switch" aria-checked={timelineSetting===true} className="s10-global-switch" disabled={timelineSetting===null||timelineChanging} onClick={toggleTimeline}><span>Timeline รถที่พบซ้ำ (ศชต.)<small>{timelineSetting?'เปิดใช้งาน':'ปิดใช้งาน'}</small></span><span className={`s10-switch-track ${timelineSetting?'on':''}`}><i/></span></button>}
+        {timelineAdmin && <button type="button" role="switch" aria-checked={timelineSetting===true} className="s10-global-switch" disabled={timelineSetting===null||timelineChanging} onClick={toggleTimeline}><span>Timeline รถที่พบซ้ำ (ศปก.ตร.สน.)<small>{timelineSetting?'เปิดใช้งาน':'ปิดใช้งาน'}</small></span><span className={`s10-switch-track ${timelineSetting?'on':''}`}><i/></span></button>}
         {isAdmin && <section className="s10-group-admin">
           <button type="button" className="s10-group-admin-toggle" onClick={() => setShowGroupManager(value => !value)}>
             <span>⚙ จัดการกลุ่มรถ (ทุก สภ.)</span><span>{showGroupManager ? '▴' : '▾'}</span>
