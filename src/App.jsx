@@ -15,7 +15,7 @@ import DailyReport from './pages/DailyReport'
 import MonthlyReport from './pages/MonthlyReport'
 import TechnicianRepair from './pages/TechnicianRepair'
 import AgentMonitor from './pages/AgentMonitor'
-
+import ServerMonitor from './pages/ServerMonitor'
 
 
 
@@ -191,6 +191,7 @@ function App() {
     centerTasks: 'งานศูนย์',
     technicianRepair: 'งานซ่อม',
     agentMonitor: 'สถานะ Ping Agent',
+    serverMonitor: 'สถานะเซิร์ฟเวอร์',
     dailyReport: 'รายงานประจำวัน',
     monthlyReport: 'รายงานประจำเดือน',
     activityLog: 'Activity Log',
@@ -477,6 +478,17 @@ function App() {
               </button>
             )}
 
+            {isAdmin && profile?.active === true && (
+              <button
+                className={`menu-item ${
+                  currentPage === 'serverMonitor' ? 'active' : ''
+                }`}
+                onClick={() => setCurrentPage('serverMonitor')}
+              >
+                สถานะเซิร์ฟเวอร์
+              </button>
+            )}
+
             {(canUseAdminPages || isCenter) && (
               <button
                 className={`menu-item ${
@@ -638,14 +650,20 @@ function App() {
               <CenterTasks profile={profile} />  
             
             ) : currentPage === 'agentMonitor' &&
-              
-              canUseAdminPages ? (
 
-              <AgentMonitor profile={profile} />
+            canUseAdminPages ? (
 
-            ) : currentPage === 'dailyReport' ? (
+            <AgentMonitor profile={profile} />
 
-              <DailyReport profile={profile} />  
+          ) : currentPage === 'serverMonitor' &&
+              isAdmin &&
+              profile?.active === true ? (
+
+            <ServerMonitor profile={profile} />
+
+          ) : currentPage === 'dailyReport' ? (
+
+            <DailyReport profile={profile} /> 
 
             ) : currentPage === 'monthlyReport' ? (
 
