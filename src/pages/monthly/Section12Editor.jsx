@@ -1427,6 +1427,12 @@ export default forwardRef(function Section12Editor({
     ]
   )
 
+  // SECTION12_ALERT_REPORT_MONTH_CUTOFF_V1
+  // จำกัดเฉพาะข้อมูลที่แสดงในรายงาน ไม่เปลี่ยนสถิติที่ใช้แก้ไขย้อนหลัง
+  const displayStats = stats.map(
+    (stat, i) => i < selectedMonth ? stat : null
+  )
+
   // เลือกแก้ย้อนหลังได้ถึงเดือนก่อนหน้าของเดือนรายงาน
   const alertEditLimit = Math.max(0, selectedMonth - 1)
   const selectedAlertStat = stats[editAlertMonth] ?? {
@@ -3021,7 +3027,7 @@ export default forwardRef(function Section12Editor({
                   month={month}
                   year={year}
                   cases={cases}
-                  stats={stats}
+                  stats={displayStats}
                   page={i - 1}
                   pages={casePages}
                 />
