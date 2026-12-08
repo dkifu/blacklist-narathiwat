@@ -228,9 +228,17 @@ const Section03Editor = forwardRef(function Section03Editor({
             ? today.getMonth()
             : 0
 
+        // SECTION03_REPORT_MONTH_CUTOFF_V1
+        // Keep the original full-year state and save logic intact.
+        const selectedMonth = Number(month)
+        const reportMonthCount = Number.isInteger(selectedMonth) &&
+          selectedMonth >= 1 && selectedMonth <= 12
+          ? Math.min(selectedMonth, editableMonthCount)
+          : 0
+
         useEffect(() => {
-        setEditMonth(Math.max(0, editableMonthCount - 1))
-        }, [calendarYear, editableMonthCount, center?.id])
+        setEditMonth(Math.max(0, reportMonthCount - 1))
+        }, [calendarYear, reportMonthCount, center?.id])
 
   useEffect(() => {
     let active = true
@@ -553,23 +561,42 @@ useEffect(() => {
 
 
 
-  const grandTotal = rows.reduce(
+  // Derive report-only rows; never erase later-month saved overrides.
+  const reportRows = rows.map(row => {
+    const values = Array.from({ length: 12 }, (_, index) =>
+      index < reportMonthCount ? (row.values[index] ?? null) : null
+    )
+    const total = values.some(value => value != null)
+      ? values.reduce((sum, value) => sum + Number(value ?? 0), 0)
+      : null
+
+    // Normal centers: explicit manual values remain report-specific.
+    // Aggregate: only infer auto mode when utilized equals its original total.
+    const isAutoUtilized = sctAggregate
+      ? row.utilized === row.total
+      : !manualUtilizedKeys.includes(row.key)
+
+    return { ...row, values, total,
+      utilized: isAutoUtilized ? total : row.utilized }
+  })
+
+  const grandTotal = reportRows.reduce(
     (sum, row) => sum + (row.total ?? 0), 0
   )
 
-  const grandUtilized = rows.reduce(
+  const grandUtilized = reportRows.reduce(
     (sum, row) => sum + (row.utilized ?? 0), 0
   )
 
-  const hasData = rows.some(row => row.total != null)
-  const hasUtilized = rows.some(row => row.utilized != null)
+  const hasData = reportRows.some(row => row.total != null)
+  const hasUtilized = reportRows.some(row => row.utilized != null)
 
   
     const handleManualChange = (typeKey, rawValue) => {
     if (
         !canEdit ||
         editMonth < 0 ||
-        editMonth >= editableMonthCount
+        editMonth >= reportMonthCount
     ) return
 
     const value =
@@ -908,7 +935,7 @@ useImperativeHandle(ref, () => ({
   isReady: () => !loading && !error && rows.length === 4,
 
   hasData: () =>
-    rows.some(row =>
+    reportRows.some(row =>
       row.values.some(value => value != null) ||
       row.utilized != null
     ),
@@ -963,15 +990,15 @@ useImperativeHandle(ref, () => ({
 
         <select
           className="section03-month-select"
-          value={editableMonthCount > 0 ? editMonth : ''}
-          disabled={editableMonthCount === 0}
+          value={reportMonthCount > 0 && editMonth < reportMonthCount ? editMonth : ''}
+          disabled={reportMonthCount === 0}
           onChange={e => setEditMonth(Number(e.target.value))}
         >
-          {editableMonthCount === 0 && (
+          {reportMonthCount === 0 && (
             <option value="">ยังไม่มีเดือนที่ปิดแล้ว</option>
           )}
 
-          {MONTHS.slice(0, editableMonthCount).map(
+          {MONTHS.slice(0, reportMonthCount).map(
             (name, index) => (
               <option key={name} value={index}>
                 {name} พ.ศ. {selectedYear}
@@ -997,8 +1024,8 @@ useImperativeHandle(ref, () => ({
                 min="0"
                 step="1"
                 inputMode="numeric"
-                disabled={editableMonthCount === 0}
-                value={row.values[editMonth] ?? ''}
+                disabled={reportMonthCount === 0 || editMonth >= reportMonthCount}
+                value={editMonth < reportMonthCount ? (row.values[editMonth] ?? '') : ''}
                 placeholder="ว่าง"
                 onChange={e =>
                   handleManualChange(row.key, e.target.value)
@@ -1015,11 +1042,11 @@ useImperativeHandle(ref, () => ({
         <h4>ใช้ขยายผลได้</h4>
 
         <p>
-            แก้ไขยอดรวมของปี แยกตามประเภทเหตุการณ์
+            แก้ไขยอดสะสมของรายงานฉบับนี้ แยกตามประเภทเหตุการณ์
         </p>
 
         
-        {rows.map(row => (
+        {reportRows.map(row => (
             <div
                 key={row.key}
                 className="section03-utilized-field"
@@ -1181,7 +1208,7 @@ useImperativeHandle(ref, () => ({
               </thead>
 
               <tbody>
-                {rows.map(row => (
+                {reportRows.map(row => (
                   <tr key={row.key}>
                     <th>{row.name}</th>
 
@@ -1209,10 +1236,10 @@ useImperativeHandle(ref, () => ({
             </table>
           </div>
 
-          <Section03Chart rows={rows} year={selectedYear} />
+          <Section03Chart rows={reportRows} year={selectedYear} />
 
           <p className="section03-note">
-            ข้อมูลอ้างอิงจากสถิติรายปี · ไม่รวมเดือนปัจจุบัน
+            ข้อมูลสะสมถึงเดือนรายงานที่เลือก · ไม่รวมเดือนที่ยังไม่ปิด
           </p>
         </div>  {/* paper */}
         </div>    {/* paper-stage */}
