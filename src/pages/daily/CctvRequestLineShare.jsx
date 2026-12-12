@@ -56,7 +56,7 @@ function flex(c,names,images){
     body.push(tx(`ลิงก์ภาพมีอายุ ${IMAGE_LINK_DAYS} วัน`,{size:'xxs',color:'#64748B',margin:'md'}))
   }
   return {type:'flex',altText:`ใบคำร้องขอดูภาพ ${text(c.case_reference||c.case_number,50)} · ${text(names[c.center_id],50)}`,contents:{type:'bubble',size:'mega',header:{type:'box',layout:'horizontal',backgroundColor:'#172C45',paddingAll:'16px',spacing:'md',contents:[
-    {type:'box',layout:'vertical',flex:6,spacing:'xs',contents:[tx('CCTV REQUESTS',{color:'#A5C9EE',size:'xs'}),tx('รายงานใบคำร้องขอดูภาพ',{color:'#FFFFFF',weight:'bold',size:'sm'})]},
+    {type:'box',layout:'vertical',flex:6,spacing:'xs',contents:[tx('CCTV REQUESTS',{color:'#A5C9EE',size:'xs'}),tx('ใบคำร้องขอดูภาพ',{color:'#FFFFFF',weight:'bold',size:'sm'})]},
     {type:'box',layout:'vertical',flex:4,spacing:'xs',contents:headerRows(c,names).map(([k,v])=>tx(`${k} ${v}`,{size:'xs',color:'#FFFFFF',align:'end',weight:'bold'}))}
   ]},body:{type:'box',layout:'vertical',spacing:'sm',contents:body}}}
 }
@@ -156,7 +156,7 @@ export default function CctvRequestLineShare({caseId,centerNames,onClose}){
     <div className="cr-actions"><button type="button" className="cr-btn" disabled={sharing||!selected.length} onClick={()=>setSelected([])}>ล้างการเลือก</button></div>
     <h3>พรีวิวข้อความ LINE</h3>
     <div className="cr-line-card"><header style={{display:'grid',gridTemplateColumns:'minmax(0,3fr) minmax(0,2fr)',alignItems:'start',gap:12}}>
-      <div style={{display:'flex',flexDirection:'column',gap:6,minWidth:0}}><small>CCTV REQUESTS</small><strong style={{fontSize:14}}>รายงานใบคำร้องขอดูภาพ</strong></div>
+      <div style={{display:'flex',flexDirection:'column',gap:6,minWidth:0}}><small>CCTV REQUESTS</small><strong style={{fontSize:14}}>ใบคำร้องขอดูภาพ</strong></div>
       <div style={{display:'flex',flexDirection:'column',gap:6,textAlign:'right',minWidth:0,fontSize:12,overflowWrap:'anywhere'}}>{headerRows(record,centerNames).map(([k,v])=><strong key={k}>{k} {v}</strong>)}</div>
     </header><div className="cr-line-card-body">
     {rows(record,centerNames).map(([k,v])=><div className="cr-line-kv" key={k}><span>{k}</span><b title={k==='กล้อง'?v:undefined} style={k==='กล้อง'?{display:'block',minWidth:0,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',cursor:'help'}:undefined}>{v}</b></div>)}<hr/><b>รายละเอียดเหตุการณ์</b><p>{text(record.event_description,1500)}</p>
