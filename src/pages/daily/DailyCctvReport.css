@@ -2207,3 +2207,31 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   cursor: not-allowed;
   transform: none;
 }
+
+/* ใบแจ้งซ่อมที่เปิดงานแล้ว */
+.repair-page .repair-order-button.is-opened {
+  background: #142923;
+  border-color: #26734d;
+  box-shadow: inset 3px 0 0 #22c55e;
+}
+
+.repair-page .repair-order-button.is-opened:hover:not(:disabled) {
+  background: #193b2d;
+  border-color: #4ade80;
+}
+
+/* ใบงานที่เปิดแล้วและกำลังถูกเลือก */
+.repair-page .repair-order-button.is-opened.is-selected {
+  background: linear-gradient(110deg, #16382b, #17252d);
+  border-color: #22c55e;
+  box-shadow: inset 4px 0 0 #4ade80,
+              0 0 12px rgba(34, 197, 94, .12);
+}
+
+.repair-page .repair-order-button.is-opened strong {
+  color: #86efac;
+}
+
+.repair-page .repair-order-button.is-opened small {
+  color: #4ade80;
+}

@@ -964,6 +964,7 @@ function CctvSubmissionStatusOverview({ reportDate, shift, revision }) {
   const centerMap = new Map()
 
   for (const row of rows) {
+    if (String(row.center_id) === '10') continue
     const key = String(row.center_id)
 
     if (!centerMap.has(key)) {
@@ -4757,7 +4758,7 @@ function CameraAllCentersView() {
 
     // ไม่รวมศูนย์ศชต.ในยอดและสถานะการส่งรายงาน
     const fieldReports = reports.filter(
-      report => !isCctvCentralCenter(report.center_name)
+      report => String(report.center_id) !== '10'
     )
 
     for (const report of fieldReports) {
@@ -5670,17 +5671,6 @@ function CameraAllCentersView() {
      Other center = Existing Ping page
 ========================================= */
 
-function isCctvCentralCenter(name) {
-  const normalized = String(name || '')
-    .replace(/[\s.\u200B\uFF0E]/g, '')
-    .toLowerCase()
-
-  return (
-    normalized === 'ศูนย์ศชต' ||
-    normalized === 'ศชต'
-  )
-}
-
 export default function CameraStatusReport(props) {
   const role = String(props.profile?.role || '').toLowerCase()
 
@@ -5799,7 +5789,7 @@ export default function CameraStatusReport(props) {
 
   const selectedCentralCenter =
     isManager &&
-    isCctvCentralCenter(selectedCenter?.name)
+    String(selectedCenter?.id) === '10'
 
   // บัญชีส่วนกลางที่ได้รับสิทธิ์เข้า Dashboard โดยตรง
   // Admin/Supervisor ต้องเลือกศูนย์ศชต. ก่อน

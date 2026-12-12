@@ -52,7 +52,7 @@ const formatRepairBE = value => {
 
 }
 
-// วันและเวลาที่กดส่งใบงานให้ ศชต. (เวลาประเทศไทย)
+// วันและเวลาที่กดส่งใบงานให้ ศปก.ตร.สน. (เวลาประเทศไทย)
 // เวลาดังกล่าวถูกบันทึกโดย Supabase ใน submitted_at
 const formatRepairSubmittedAt = value => {
   if (!value) return '—'
@@ -200,7 +200,7 @@ export default function CctvRepairOrders({ profile, initialSelection }) {
 
   const isAdmin = ['admin', 'supervisor'].includes(role)
 
-  // บัญชีเจ้าหน้าที่ศูนย์ ศชต. ตัวจริง
+  // บัญชีเจ้าหน้าที่ศูนย์ ศปก.ตร.สน. ตัวจริง
 
     const isCentralAccount =
 
@@ -226,7 +226,7 @@ export default function CctvRepairOrders({ profile, initialSelection }) {
 
     )
 
-    // Admin / Supervisor เลือกศูนย์ ศชต.
+    // Admin / Supervisor เลือกศูนย์ ศปก.ตร.สน.
 
     // เพื่อดูใบแจ้งซ่อมรวมจากทุกศูนย์
 
@@ -244,7 +244,7 @@ export default function CctvRepairOrders({ profile, initialSelection }) {
 
     // วันที่ของผล Ping ต้นทาง (ไม่ใช่วันที่ส่งใบแจ้งซ่อม)
   // วันที่/เวลาส่งรายงานอย่างเป็นทางการ = submitted_at
-  // ถูกบันทึกโดย RPC เมื่อกด "ส่งใบแจ้งซ่อมให้ ศชต."
+  // ถูกบันทึกโดย RPC เมื่อกด "ส่งใบแจ้งซ่อมให้ ศปก.ตร.สน."
   // วันที่ ค.ศ. สำหรับใช้กับ RPC และฐานข้อมูล
 
   const reportDate = parseRepairBE(reportDateBE)
@@ -313,8 +313,16 @@ export default function CctvRepairOrders({ profile, initialSelection }) {
       ) || null,
 
     [orders, currentOrderId]
-
   )
+
+  // VSS_REPAIR_AFTER_SUBMIT_V1: retain order status and original submission time.
+  const canEditRepairOrder = order => Boolean(
+    !isCentral && order &&
+    String(order.center_id) === String(centerId) &&
+    ['draft', 'submitted', 'accepted', 'in_progress'].includes(order.status) &&
+    (order.status === 'draft' || !order.repair_result_saved_at)
+  )
+  const canEditSelectedOrder = canEditRepairOrder(currentOrder)
 
   // เมื่อเลือกใบงานฉบับร่าง ให้ข้อมูลรายงานต้นทาง
 
@@ -326,7 +334,7 @@ export default function CctvRepairOrders({ profile, initialSelection }) {
 
       isCentral ||
 
-      currentOrder?.status !== 'draft' ||
+      !canEditSelectedOrder ||
 
       String(currentOrder.center_id) !== String(centerId)
 
@@ -392,11 +400,7 @@ export default function CctvRepairOrders({ profile, initialSelection }) {
 
     const canAddToCurrentOrder =
 
-    !isCentral &&
-
-    currentOrder?.status === 'draft' &&
-
-    String(currentOrder?.center_id) === String(centerId) &&
+    canEditSelectedOrder &&
 
     currentOrder?.report_date === reportDate &&
 
@@ -639,7 +643,7 @@ export default function CctvRepairOrders({ profile, initialSelection }) {
           report_date,
 
           submitted_at,
-
+          repair_result_saved_at,
           shift,
 
           status,
@@ -670,7 +674,7 @@ export default function CctvRepairOrders({ profile, initialSelection }) {
 
       if (isCentral) {
 
-        // ศชต. เห็นเฉพาะใบงานที่ส่งแล้ว
+        // ศปก.ตร.สน. เห็นเฉพาะใบงานที่ส่งแล้ว
 
         // ไม่แสดง Draft ของแต่ละศูนย์
 
@@ -760,6 +764,7 @@ export default function CctvRepairOrders({ profile, initialSelection }) {
 
       .eq('order_id', Number(orderId))
 
+      .order('sort_order', { ascending: true, nullsFirst: false })
       .order('id')
 
     if (error) {
@@ -776,7 +781,7 @@ export default function CctvRepairOrders({ profile, initialSelection }) {
 
   }, [])
 
-  // รายการใบงานของศูนย์ / รายการทุกศูนย์ของ ศชต.
+  // รายการใบงานของศูนย์ / รายการทุกศูนย์ของ ศปก.ตร.สน.
 
   useEffect(() => {
 
@@ -802,21 +807,15 @@ export default function CctvRepairOrders({ profile, initialSelection }) {
 
       setLoadingUnits(true)
 
-      const { data, error } = await supabase.rpc(
-
-        'cctv_repair_available_units_unconsumed',
-
-        {
-
-          p_center_id: Number(centerId),
-
-          p_report_date: reportDate,
-
-          p_shift: shift,
-
-        }
-
-      )
+      const { data, error } = await (canAddToCurrentOrder
+          ? supabase.rpc('cctv_repair_available_units_for_order', {
+              p_order_id: Number(currentOrderId),
+            })
+          : supabase.rpc('cctv_repair_available_units_unconsumed', {
+              p_center_id: Number(centerId),
+              p_report_date: reportDate,
+              p_shift: shift,
+            }))
 
       if (cancelled) return
 
@@ -846,7 +845,7 @@ export default function CctvRepairOrders({ profile, initialSelection }) {
 
     }
 
-  }, [centerId, reportDate, shift, isCentral, availableRevision])
+  }, [centerId, reportDate, shift, isCentral, availableRevision, currentOrderId, canAddToCurrentOrder])
 
   useEffect(() => {
 
@@ -1170,9 +1169,28 @@ export default function CctvRepairOrders({ profile, initialSelection }) {
 
   }
 
-  function removeUnit(unit) {
+  // VSS_REPAIR_MOVE_FIRST_V1
+  function moveUnitFirst(unit) {
+    if (!canEditSelectedOrder || busy || String(orderUnits[0]?.id) === String(unit.id)) return
+    runAction(async () => {
+      const { data, error } = await supabase.rpc('cctv_repair_move_unit_first', {
+        p_order_id: Number(currentOrder.id),
+        p_unit_id: Number(unit.id),
+      })
+      if (error) throw error
+      if (data !== true) throw new Error('ไม่สามารถจัดลำดับตู้ได้')
+      await loadOrderUnits(currentOrder.id)
+      setMessage(`ย้าย ${unit.unit_label} ขึ้นเป็นตู้แรกแล้ว`)
+    })
+  }
 
+  function removeUnit(unit) {
     if (!canAddToCurrentOrder || busy) return
+    if (currentOrder.status !== 'draft' && orderUnits.length <= 1) {
+      window.alert('ใบงานที่ส่งแล้วต้องมีอย่างน้อยหนึ่งตู้ กรุณาเพิ่มตู้ใหม่ก่อน หรือยกเลิกทั้งใบงาน')
+      return
+    }
+    if (currentOrder.status !== 'draft' && !window.confirm(`นำ ${unit.unit_label} ออกจากใบงานที่ส่งแล้ว?`)) return
 
     runAction(async () => {
 
@@ -1288,17 +1306,16 @@ function saveDraftInfo() {
 
 }
 
-// ส่งใบแจ้งซ่อมให้ ศชต.
+// ส่งใบแจ้งซ่อมให้ ศปก.ตร.สน.
 
 function submitRepairOrder() {
-
-  if (!canAddToCurrentOrder || busy) return
+  if (!canAddToCurrentOrder || busy || currentOrder?.status !== 'draft') return
 
   const confirmed = window.confirm(
 
-    'ยืนยันส่งใบแจ้งซ่อมให้ ศชต.?\n\n' +
+    'ยืนยันส่งใบแจ้งซ่อมให้ ศปก.ตร.สน.?\n\n' +
 
-    'เมื่อส่งแล้วจะไม่สามารถแก้ไขรายการตู้/ด่านได้'
+    'หลังส่งยังแก้ไขรายการได้จนกว่าจะบันทึกผลซ่อม'
 
   )
 
@@ -1330,7 +1347,7 @@ function submitRepairOrder() {
 
 // =========================================
 
-// ศชต. ยกเลิกใบงานที่ส่งมาแล้ว
+// ศปก.ตร.สน. ยกเลิกใบงานที่ส่งมาแล้ว
 
 // =========================================
 
@@ -1547,8 +1564,18 @@ function saveCentralTicketEdit() {
 // ยกเลิกใบแจ้งซ่อมฉบับร่าง
 
 function cancelDraftOrder(order) {
-
-  if (!order || order.status !== 'draft' || busy) return
+  if (!canEditRepairOrder(order) || busy) return
+  const isDraft = order.status === 'draft'
+  let cancelReason = ''
+  if (!isDraft) {
+    const reason = window.prompt(`ระบุเหตุผลการยกเลิก ${order.ticket_no} (อย่างน้อย 5 ตัวอักษร)`, '')
+    if (reason === null) return
+    cancelReason = reason.trim()
+    if (cancelReason.length < 5) {
+      window.alert('กรุณาระบุเหตุผลอย่างน้อย 5 ตัวอักษร')
+      return
+    }
+  }
 
   const confirmed = window.confirm(
 
@@ -1568,17 +1595,11 @@ function cancelDraftOrder(order) {
 
   runAction(async () => {
 
-    const { data, error } = await supabase.rpc(
-
-      'cctv_repair_cancel_draft',
-
-      {
-
-        p_order_id: Number(order.id),
-
-      }
-
-    )
+    const { data, error } = await (isDraft
+      ? supabase.rpc('cctv_repair_cancel_draft', { p_order_id: Number(order.id) })
+      : supabase.rpc('cctv_repair_center_cancel_order', {
+          p_order_id: Number(order.id), p_reason: cancelReason,
+        }))
 
     // แสดงข้อผิดพลาดให้เห็นทันที
 
@@ -1847,6 +1868,7 @@ function openRepairPrint(orderId) {
 
         .eq('order_id', Number(orderId))
 
+        .order('sort_order', { ascending: true, nullsFirst: false })
         .order('id'),
 
     ])
@@ -1891,7 +1913,7 @@ function openRepairPrint(orderId) {
 
     })
 
-  // การ์ดใบแจ้งซ่อม ใช้ร่วมกันทั้งศูนย์ทั่วไปและ ศชต.
+  // การ์ดใบแจ้งซ่อม ใช้ร่วมกันทั้งศูนย์ทั่วไปและ ศปก.ตร.สน.
 
   function renderRepairOrder(order) {
 
@@ -1904,15 +1926,13 @@ function openRepairPrint(orderId) {
           type="button"
 
           className={
-
-            'repair-order-button' +
-
-            (String(currentOrderId) === String(order.id)
-
-              ? ' is-selected'
-
-              : '')
-
+              'repair-order-button' +
+              (String(currentOrderId) === String(order.id)
+                  ? ' is-selected'
+                  : '') +
+              (['submitted', 'accepted', 'in_progress'].includes(order.status)
+                  ? ' is-opened'
+                  : '')
           }
 
           onClick={() => setCurrentOrderId(String(order.id))}
@@ -1951,7 +1971,7 @@ function openRepairPrint(orderId) {
 
         </button>
 
-        {order.status === 'draft' && !isCentral && (
+        {canEditRepairOrder(order) && (
 
           <button
 
@@ -1963,7 +1983,7 @@ function openRepairPrint(orderId) {
 
             onClick={() => cancelDraftOrder(order)}
 
-            title="ลบใบแจ้งซ่อมฉบับร่าง"
+            title="ยกเลิกใบแจ้งซ่อม"
 
           >
 
@@ -2329,7 +2349,7 @@ function openRepairPrint(orderId) {
 
             <p className="repair-muted">
 
-                มุมมองศูนย์ ศชต. — แสดงใบแจ้งซ่อมจากทุกศูนย์
+                มุมมองศูนย์ ศปก.ตร.สน. — แสดงใบแจ้งซ่อมจากทุกศูนย์
 
                 สำหรับตรวจสอบและพรีวิวเอกสาร
 
@@ -2441,11 +2461,16 @@ function openRepairPrint(orderId) {
 
       </section>
 
-      {!isCentral && currentOrder?.status === 'draft' && (
+      {canEditSelectedOrder && (
 
         <section className="repair-panel">
 
             <h2>ข้อมูลผู้แจ้งซ่อม</h2>
+            {currentOrder.status !== 'draft' && (
+              <p className="repair-muted" style={{ color: '#86efac' }}>
+                ใบงานที่ส่งแล้วสามารถแก้ไขได้ · การเพิ่ม/นำตู้ออกมีผลทันที ไม่ต้องส่งใบงานซ้ำ
+              </p>
+            )}
 
               <p className="repair-muted" style={{ marginBottom: 14 }}>
 
@@ -2463,7 +2488,7 @@ function openRepairPrint(orderId) {
 
                 <p className="repair-muted" style={{ color: '#ffb67c' }}>
 
-                  วันที่หรือกะที่เลือกด้านบนไม่ตรงกับใบงานฉบับร่างนี้
+                  วันที่หรือกะที่เลือกด้านบนไม่ตรงกับใบงานนี้
 
                   กรุณาเลือกให้ตรงกัน หรือสร้างใบงานใหม่สำหรับวันที่ต้องการ
 
@@ -2581,12 +2606,10 @@ function openRepairPrint(orderId) {
 
             </button>
 
+            {currentOrder.status === 'draft' && (
             <button
-
                 type="button"
-
                 className="repair-submit-button"
-
                 onClick={submitRepairOrder}
 
                 disabled={
@@ -2603,9 +2626,9 @@ function openRepairPrint(orderId) {
 
             >
 
-                ส่งใบแจ้งซ่อมให้ ศชต.
-
+                ส่งใบแจ้งซ่อมให้ ศปก.ตร.สน.
             </button>
+            )}
 
             </div>
 
@@ -2865,11 +2888,7 @@ function openRepairPrint(orderId) {
 
             )}
 
-            {currentOrder?.status === 'draft' &&
-
-            !canAddToCurrentOrder &&
-
-            !isCentral && (
+            {canEditSelectedOrder && !canAddToCurrentOrder && (
 
                 <p className="repair-muted">
 
@@ -2889,7 +2908,7 @@ function openRepairPrint(orderId) {
 
                 ? 'เลือกใบงานจากรายการด้านบน'
 
-                : 'สร้างหรือเลือกใบงานฉบับร่างก่อน'}
+                : 'สร้างหรือเลือกใบแจ้งซ่อมก่อน'}
 
             </p>
 
@@ -3215,12 +3234,20 @@ function openRepairPrint(orderId) {
 
                         </div>
 
-                        {!isCentral && currentOrder?.status === 'draft' && (
-
+                        {canEditSelectedOrder && (
+                          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                           <button
-
                             type="button"
-
+                            className="repair-remove-button"
+                            style={{ color: '#93c5fd', borderColor: '#42658b', background: 'rgba(59,130,246,.10)' }}
+                            disabled={busy || String(orderUnits[0]?.id) === String(unit.id)}
+                            onClick={() => moveUnitFirst(unit)}
+                            title="ย้ายขึ้นเป็นตู้แรก"
+                          >
+                            {String(orderUnits[0]?.id) === String(unit.id) ? 'ตู้แรก' : '↑ ขึ้นเป็นตู้แรก'}
+                          </button>
+                          <button
+                            type="button"
                             className="repair-remove-button"
 
                             disabled={busy || !canAddToCurrentOrder}
@@ -3232,9 +3259,8 @@ function openRepairPrint(orderId) {
                             <Trash2 size={15} />
 
                             นำออกจากใบงาน
-
                           </button>
-
+                          </div>
                         )}
 
                       </div>

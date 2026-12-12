@@ -569,6 +569,8 @@ export default function TechnicianRepair({ profile }) {
             .from('cctv_repair_order_units')
             .select('order_id, unit_label, down_camera_count')
             .in('order_id', chunk)
+            .order('sort_order', { ascending: true, nullsFirst: false })
+            .order('id')
           if (err) throw err
           if (!live) return
           for (const unit of (data || [])) {
@@ -1066,6 +1068,7 @@ export default function TechnicianRepair({ profile }) {
         camera_snapshot
       `)
       .eq('order_id', id)
+      .order('sort_order', { ascending: true, nullsFirst: false })
       .order('id')
 
     if (err) throw err
@@ -1444,6 +1447,7 @@ const openSavedPrint = async (order) => {
         .from('cctv_repair_order_units')
         .select('*')
         .eq('order_id', order.id)
+        .order('sort_order', { ascending: true, nullsFirst: false })
         .order('id'),
     ])
 

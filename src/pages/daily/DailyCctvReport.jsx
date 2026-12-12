@@ -98,19 +98,6 @@ const makeFormFromSaved = (
   }
 }
 
-const isCentralCctv = name => {
-  const value = String(name || '')
-    .replace(/[\s.\u200B\uFF0E]/g, '')
-    .toLowerCase()
-
-  return [
-    'ศูนย์สชต',
-    'สชต',
-    'ศูนย์ศชต',
-    'ศชต',
-  ].includes(value)
-}
-
 const validCameraCounts = source => {
   if (!source) return null
 
@@ -138,7 +125,7 @@ async function loadMorningCameraTotals({
   reportDate,
   centers,
 }) {
-  const isCentral = isCentralCctv(centerName)
+  const isCentral = String(centerId) === '10'
   let reports = []
   let expectedCenters = []
 
@@ -155,7 +142,7 @@ async function loadMorningCameraTotals({
 
     const validCenters = new Set(
       centers
-        .filter(c => !isCentralCctv(c.name))
+        .filter(c => String(c.id) !== '10')
         .map(c => String(c.id))
     )
 
