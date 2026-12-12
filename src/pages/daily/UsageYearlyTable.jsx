@@ -412,8 +412,14 @@ export default function UsageYearlyTable({
   onDirtyChange,
   onImportingChange,
   toolbarTarget,
-  hideIntro = false
+  hideIntro = false,
+  readOnly = false
 }) {
+  // VSS_USAGE_CENTER_V1
+  // VSS_USAGE_CENTER_V2_ALL_HISTORY
+  const isCombinedCenter = Number(selectedCenterId) === 10
+  const locked = readOnly || isCombinedCenter
+  const [cutover, setCutover] = useState(null)
   const [dailyByYear, setDailyByYear] = useState({})
   const [manualByYear, setManualByYear] = useState({})
   const [draftByYear, setDraftByYear] = useState({})
@@ -542,6 +548,9 @@ export default function UsageYearlyTable({
   useEffect(() => {
     let active = true
     
+    setHasLoaded(false)
+    setDailyByYear({})
+    setManualByYear({})
     setDraftByYear({})
     setLoadError('')
     setSaveError('')
@@ -552,6 +561,17 @@ export default function UsageYearlyTable({
       try {
         const daily = {}
         const manual = {}
+        if (locked) {
+          const { data, error } = await supabase.rpc('vss_usage_yearly_center', {p_center:Number(selectedCenterId)})
+          if (!active) return
+          if (error) throw error
+          for (const row of data.rows || []) addDailyRow(daily, {...row,usage_date:row.month_start})
+          setCutover(data.cutover)
+          setDailyByYear(daily)
+          setManualByYear({})
+          setHasLoaded(true)
+          return
+        }
         const pageSize = 500
         let offset = 0
 
@@ -609,6 +629,7 @@ export default function UsageYearlyTable({
   }, [selectedCenterId, refreshKey])
 
   const startEdit = (year) => {
+    if (locked) return
     if (savingYear !== null || isLoading) return
     setSaveError('')
     setDraftByYear((previous) => ({
@@ -640,6 +661,7 @@ export default function UsageYearlyTable({
   }
 
   const saveYear = async (year) => {
+    if (locked) return
     if (savingYear !== null || !draftByYear[year]) return
     const changes = getChangesForYear(year)
     if (changes.some((row) => Number.isNaN(row.nextValue))) {
@@ -740,6 +762,7 @@ export default function UsageYearlyTable({
 
   
   const handleImportFileChange = async (event) => {
+    if (locked) return
     const file = event.target.files?.[0]
 
     // ให้เลือกไฟล์เดิมซ้ำได้
@@ -830,6 +853,7 @@ export default function UsageYearlyTable({
 
   
   const handleConfirmImport = async () => {
+    if (locked) return
     if (
       !importPreview ||
       importPreview.centerId !== String(selectedCenterId) ||
@@ -990,7 +1014,7 @@ export default function UsageYearlyTable({
   if (!selectedCenterId) {
     return <div className="usage-yearly-empty">กรุณาเลือกศูนย์เพื่อดูสถิติรายปี</div>
   }
-  if (!hasLoaded) {
+  if (!hasLoaded && !loadError) {
     return (
       <div className="usage-yearly-message" role="status">
         กำลังโหลดข้อมูลสถิติรายปี...
@@ -1008,6 +1032,7 @@ export default function UsageYearlyTable({
 
   return (
     <div className="usage-yearly-report">
+      {isCombinedCenter && <p className="usage-yearly-note">อ่านอย่างเดียว · รวมทุกศูนย์ตั้งแต่ พ.ศ. 2566 · ใช้ยอดรายเดือนของแต่ละศูนย์ถ้ามี มิฉะนั้นรวมรายวัน (ยอดอาจยังไม่ครบ)</p>}
           
        {toolbarTarget && createPortal(
       <div className="usage-yearly-toolbar">
@@ -1040,11 +1065,12 @@ export default function UsageYearlyTable({
   ↓ ดาวน์โหลด Excel
 </button>
 
+{!locked && <>
 {/* ปุ่มโหลด Template */}
 <button
   type="button"
   className="usage-yearly-refresh usage-yearly-template-button"
-  disabled={isLoading || isImporting || savingYear !== null}
+  disabled={locked || isLoading || isImporting || savingYear !== null}
   title="ดาวน์โหลด Template Excel สำหรับกรอกข้อมูลรายปี"
   onClick={async () => {
     try {
@@ -1068,7 +1094,7 @@ export default function UsageYearlyTable({
     type="button"
     className="usage-yearly-import-button"
     disabled={
-      !selectedCenterId ||
+      locked || !selectedCenterId ||
       !hasLoaded ||
       isLoading ||
       isReadingImport ||
@@ -1092,6 +1118,7 @@ export default function UsageYearlyTable({
     onChange={handleImportFileChange}
   />
 
+  </>}
   {/* ปุ่มโหลดข้อมูลล่าสุด */}
   <button
     type="button"
@@ -1374,10 +1401,11 @@ export default function UsageYearlyTable({
               <strong>พ.ศ. {year + 543}</strong>
               <div className="usage-yearly-year-actions">
                 {year === currentYear && <span>ข้อมูลสะสมถึงวันที่ {todayThai}</span>}
+                {!locked && <>
                 <button
                   type="button"
                   className={`usage-yearly-edit-btn ${editing ? 'usage-yearly-edit-btn--cancel' : ''}`}
-                  disabled={savingYear !== null}
+                  disabled={locked || savingYear !== null}
                   onClick={() => editing ? cancelEdit(year) : startEdit(year)}
                 >
                   {editing ? '✕ ยกเลิก' : '✎ แก้ไข'}
@@ -1385,11 +1413,12 @@ export default function UsageYearlyTable({
                 <button
                   type="button"
                   className="usage-yearly-save-btn"
-                  disabled={!editing || savingYear !== null}
+                  disabled={locked || !editing || savingYear !== null}
                   onClick={() => saveYear(year)}
                 >
                   {savingYear === year ? 'กำลังบันทึก...' : '✓ บันทึก'}
                 </button>
+                </>}
               </div>
             </div>
 
@@ -1450,7 +1479,7 @@ export default function UsageYearlyTable({
         )
       })}
       <p className="usage-yearly-note">
-        — = ยังไม่มีข้อมูล, 0 = บันทึกเป็นศูนย์ • แก้ไขเฉพาะยอดรายเดือน • ช่องที่กรอกเองจะใช้ยอดนั้นแทนยอดคำนวณรายวัน • ล้างช่องที่เคยกรอกเองแล้วบันทึกเพื่อกลับไปใช้ยอดรายวัน
+        {locked ? '— = ยังไม่มีข้อมูล, 0 = บันทึกเป็นศูนย์ · อ่านอย่างเดียว' : '— = ยังไม่มีข้อมูล, 0 = บันทึกเป็นศูนย์ • แก้ไขเฉพาะยอดรายเดือน • ช่องที่กรอกเองจะใช้ยอดนั้นแทนยอดคำนวณรายวัน • ล้างช่องที่เคยกรอกเองแล้วบันทึกเพื่อกลับไปใช้ยอดรายวัน'}
       </p>
     </div>
   )

@@ -1267,3 +1267,28 @@
     font-size: 11px;
   }
 }
+
+/* VSS_USAGE_CENTER_V1 */
+.vss-usage-status {margin:16px 0;padding:16px;border:1px solid #34455b;border-radius:12px;background:#142033;color:#e2e8f0}
+.vss-usage-status-head {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.vss-usage-status-head small,.vss-usage-card small {display:block;color:#94a3b8;margin-top:5px;font-size:11px}
+.vss-usage-status-head button {background:#23354b;color:#e2e8f0;border:1px solid #40536d;border-radius:7px;padding:8px 12px;cursor:pointer}
+.vss-usage-status-summary {display:flex;gap:16px;flex-wrap:wrap;margin:14px 0;font-size:12px}
+.vss-usage-status-summary strong {color:#86efac}
+.vss-usage-status-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:9px}
+.vss-usage-card {padding:10px;border:1px solid #40536d;border-radius:8px;background:#111b29;font-size:12px}
+.vss-usage-card summary {cursor:pointer;list-style:none;display:grid;gap:5px}
+.vss-usage-card summary::-webkit-details-marker {display:none}
+.vss-usage-card.done {border-color:#28734d}.vss-usage-card.done summary span {color:#86efac}
+.vss-usage-card.partial {border-color:#866726}.vss-usage-card.partial summary span {color:#fcd34d}
+.vss-usage-card.missing {border-color:#883c4a}.vss-usage-card.missing summary span {color:#fda4af}
+.vss-usage-card[open] summary {margin-bottom:10px}.vss-usage-card div {display:flex;justify-content:space-between;gap:6px;margin:6px 0}
+.vss-usage-warn {font-size:12px;color:#fcd34d;margin:12px 0 0}
+.vss-usage-completion-row {display:grid;grid-template-columns:repeat(var(--usage-days),74px);height:var(--usage-row-height);align-items:center;border-top:1px solid #34455b}
+.vss-usage-completion-row button {margin:4px;border:1px solid #40536d;border-radius:6px;padding:8px 2px;background:#23334a;color:#cbd5e1;cursor:pointer;font:inherit;font-size:12px}
+.vss-usage-completion-row button.done {background:#173c30;color:#86efac;border-color:#15803d}
+.vss-usage-completion-row button.partial {background:#45351e;color:#fde68a;border-color:#a16207}
+.vss-usage-completion-row button.missing {background:#42232f;color:#fda4af;border-color:#9f4353}
+.vss-usage-completion-row button.selected {outline:2px solid #38bdf8;outline-offset:-2px}
+.vss-usage-completion-label {height:var(--usage-row-height);box-sizing:border-box;padding:0 14px;display:flex;align-items:center;font-size:12px;border-top:1px solid #34455b}
+

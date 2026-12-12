@@ -51,6 +51,7 @@ function createUsageMonthlyFlex({
   centerName,
   reportMonth,
   totals,
+  throughDate, confirmed, legacy,
 }) {
   const [year, month] = reportMonth.split('-').map(Number)
 
@@ -59,16 +60,6 @@ function createUsageMonthlyFlex({
   }).format(new Date(year, month - 1, 1))
 
   const periodText = `${monthName} ${year + 543}`
-
-  const currentDateText = new Intl.DateTimeFormat(
-    'th-TH-u-ca-buddhist',
-    {
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-        timeZone: 'Asia/Bangkok',
-    }
-    ).format(new Date())
 
   const formatCount = (value) =>
     Number(value ?? 0).toLocaleString('th-TH')
@@ -110,10 +101,11 @@ function createUsageMonthlyFlex({
           },
           {
             type: 'text',
-            text: `ประจำวันที่ ${currentDateText}`,
+            text: `ข้อมูลถึงวันที่ ${throughDate}`,
             size: 'sm',
             color: '#FFE0EA',
           },
+          ...(confirmed || legacy ? [{type:'text',text:confirmed?'ยืนยันครบทุกศูนย์ถึงวันที่อ้างอิง':'ข้อมูลย้อนหลังเดิม ยังไม่ยืนยันความครบถ้วน',size:'xs',color:'#FFE0EA',wrap:true}] : []),
         ],
       },
 
@@ -206,11 +198,20 @@ function UsageStatisticsReport({ profile }) {
   const [centers, setCenters] = useState([])
   const [centersError, setCentersError] = useState('')
 
-  const canManageAllCenters = ['admin', 'supervisor'].includes(profile?.role)
+  // VSS_USAGE_CENTER_V1
+  // VSS_USAGE_CENTER_V2_ALL_HISTORY
+  // VSS_USAGE_CENTER_V4_ALL_STATUS
+  const canWriteOtherCenters = ['admin', 'supervisor'].includes(profile?.role)
+  const canManageAllCenters = canWriteOtherCenters || Number(profile?.center_id) === 10
   const [selectedCenterId, setSelectedCenterId] = useState(
-    canManageAllCenters ? '' : String(profile?.center_id ?? '')
+    Number(profile?.center_id) === 10 ? '10' : canManageAllCenters ? '' : String(profile?.center_id ?? '')
   )
 
+  const isCenter = Number(selectedCenterId) === 10
+  const canWriteSelected = !isCenter && (canWriteOtherCenters || Number(profile?.center_id) === Number(selectedCenterId))
+  const [statusRows, setStatusRows] = useState([])
+  const [aggregateMode, setAggregateMode] = useState(false)
+  const today = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
   const reportMonth = usageDate.slice(0, 7)
   const [reportYear, reportMonthNumber] = reportMonth.split('-').map(Number)
   const daysInReportMonth = new Date(reportYear, reportMonthNumber, 0).getDate()
@@ -220,6 +221,11 @@ function UsageStatisticsReport({ profile }) {
   )
 
   const selectionKey = `${selectedCenterId}|${reportMonth}`
+  const isCombined = isCenter && aggregateMode
+  const statusesFor = date => statusRows.filter(s => s.usage_date === date)
+  const selectedStatuses = statusesFor(usageDate)
+  const completeFor = date => { const rows = statusesFor(date); return rows.length > 0 && rows.every(s => s.confirmed) }
+  const allCompleteThroughDate = usageDate <= today && reportDates.filter(d => d <= usageDate).every(completeFor)
   const [loadedKey, setLoadedKey] = useState('')
   const [dailyCountsByDate, setDailyCountsByDate] = useState({})
   const [savedCountsByDate, setSavedCountsByDate] = useState({})
@@ -273,7 +279,7 @@ function UsageStatisticsReport({ profile }) {
         setCentersError(error.message || 'ไม่สามารถโหลดรายชื่อศูนย์ได้')
         return
       }
-      setCenters(data || [])
+      setCenters((data || []).map(center => Number(center.id) === 10 ? { ...center, name: 'ศปก.ตร.สน.' } : center))
     }
 
     loadCenters()
@@ -290,6 +296,8 @@ function UsageStatisticsReport({ profile }) {
   useEffect(() => {
     let active = true
 
+    setStatusRows([])
+    setAggregateMode(false)
     setDailyCountsByDate({})
     setSavedCountsByDate({})
     setEditedUsageCells({})
@@ -304,24 +312,18 @@ function UsageStatisticsReport({ profile }) {
 
     const loadDailyUsage = async () => {
       try {
-        const firstDate = `${reportMonth}-01`
-        const lastDate = `${reportMonth}-${String(daysInReportMonth).padStart(2, '0')}`
-        const { data, error } = await supabase
-          .from('usage_daily_stats')
-          .select('usage_date, incident_type, event_count')
-          .eq('center_id', Number(selectedCenterId))
-          .gte('usage_date', firstDate)
-          .lte('usage_date', lastDate)
-          .order('usage_date')
-
+        const { data, error } = await supabase.rpc('vss_usage_month', {
+          p_center: Number(selectedCenterId), p_month: `${reportMonth}-01`
+        })
         if (!active) return
         if (error) throw error
-
         const mapped = {}
-        for (const row of data || []) {
+        for (const row of data.rows || []) {
           if (!mapped[row.usage_date]) mapped[row.usage_date] = {}
-          mapped[row.usage_date][row.incident_type] = Number(row.event_count ?? 0)
+          if (row.event_count != null) mapped[row.usage_date][row.incident_type] = Number(row.event_count)
         }
+        setStatusRows(data.statuses || [])
+        setAggregateMode(Boolean(data.aggregate))
 
         setDailyCountsByDate(mapped)
         setSavedCountsByDate(mapped)
@@ -383,7 +385,7 @@ function UsageStatisticsReport({ profile }) {
   }
 
   const handleDateChange = (nextDate) => {
-    if (!nextDate || nextDate < '2023-01-01' || isSavingUsage) return
+    if (!nextDate || nextDate < '2023-01-01' || nextDate > today || isSavingUsage) return
     if (nextDate === usageDate) return
     // A different day becomes the *only* editable column. Don't silently keep
     // unsaved edits in a different day's locked column.
@@ -408,10 +410,10 @@ function UsageStatisticsReport({ profile }) {
   }
 
   const handleDailyCountChange = (date, type, rawValue) => {
-    if (!isDataReady || isSavingUsage || date !== usageDate) return
+    if (!canWriteSelected || !isDataReady || isSavingUsage || date !== usageDate || date > today) return
 
     const nextValue = Math.max(0, Math.trunc(Number(rawValue) || 0))
-    const originalValue = Number(savedCountsByDate[date]?.[type] ?? 0)
+    const originalValue = savedCountsByDate[date]?.[type] ?? null
     const cellKey = `${date}|${type}`
 
     setDailyCountsByDate((previous) => ({
@@ -427,115 +429,27 @@ function UsageStatisticsReport({ profile }) {
     })
   }
 
-  // Only write changed event_count fields. Never overwrite utilized_count.
+  // Save all four values and confirmation atomically. Existing utilized_count is untouched.
   const handleSaveUsage = async () => {
-    if (isSavingUsage || !isDataReady || !hasUnsavedUsage) return
-
-    const validTypes = new Set(incidentTypes.map((item) => item.key))
-    const validDates = new Set(reportDates)
-    const changedRows = Object.keys(editedUsageCells)
-      .filter((key) => editedUsageCells[key])
-      .map((key) => {
-        const [date, type] = key.split('|')
-        if (date !== usageDate || !validDates.has(date) || !validTypes.has(type)) return null
-        return {
-          center_id: Number(selectedCenterId),
-          usage_date: date,
-          incident_type: type,
-          event_count: Number(dailyCountsByDate[date]?.[type] ?? 0),
-        }
-      })
-      .filter(Boolean)
-
-    if (!changedRows.length) return
+    if (isSavingUsage || !isDataReady || !canWriteSelected || usageDate > today) return
+    const values = Object.fromEntries(incidentTypes.map(t => [t.key, Number(dailyCountsByDate[usageDate]?.[t.key] ?? 0)]))
+    const expected = Object.fromEntries(incidentTypes.map(t => [t.key, savedCountsByDate[usageDate]?.[t.key] ?? null]))
+    if (!Object.values(values).every(n => Number.isSafeInteger(n) && n >= 0 && n <= 2147483647)) {
+      window.alert('กรุณากรอกจำนวนเต็มที่ถูกต้อง'); return
+    }
+    if (!window.confirm('ยืนยันตัวเลขทั้ง 4 ประเภท (ช่องว่างจะบันทึกเป็น 0) สำหรับวันที่ ' + usageDate + '?')) return
     setIsSavingUsage(true)
     setUsageSaveError('')
-
     try {
-      const { data: existingRows, error: readError } = await supabase
-        .from('usage_daily_stats')
-        .select('id, usage_date, incident_type, event_count')
-        .eq('center_id', Number(selectedCenterId))
-        .gte('usage_date', `${reportMonth}-01`)
-        .lte('usage_date', `${reportMonth}-${String(daysInReportMonth).padStart(2, '0')}`)
-
-      if (readError) throw readError
-
-      const currentByKey = new Map(
-        (existingRows || []).map((row) => [
-          `${row.usage_date}|${row.incident_type}`,
-          row,
-        ])
-      )
-
-      const toInsert = []
-      const toUpdate = []
-
-      for (const row of changedRows) {
-        const key = `${row.usage_date}|${row.incident_type}`
-        const current = currentByKey.get(key)
-        const lastSeen = Number(savedCountsByDate[row.usage_date]?.[row.incident_type] ?? 0)
-        const currentValue = current ? Number(current.event_count ?? 0) : 0
-
-        // Another operator has changed this cell since it was loaded.
-        if (currentValue !== lastSeen && currentValue !== row.event_count) {
-          throw new Error(
-            `ข้อมูลวันที่ ${row.usage_date} ถูกแก้ไขจากเครื่องอื่น กรุณาตรวจสอบก่อนบันทึกใหม่`
-          )
-        }
-
-        // Already updated (e.g., retry after a partial network failure).
-        if (current && currentValue === row.event_count) continue
-        if (current) toUpdate.push({ ...row, id: current.id, previousCount: currentValue })
-        else toInsert.push(row)
-      }
-
-      // For new rows, DB defaults utilized_count to 0.
-      if (toInsert.length) {
-        const { error: insertError } = await supabase
-          .from('usage_daily_stats')
-          .insert(toInsert)
-        if (insertError) {
-          if (insertError.code === '23505') {
-            throw new Error('มีการเพิ่มข้อมูลรายการเดียวกันจากเครื่องอื่น กรุณาตรวจสอบแล้วบันทึกใหม่')
-          }
-          throw insertError
-        }
-      }
-
-      // Update only event_count, keeping any existing utilized_count unchanged.
-      // Update in small parallel groups to avoid too many simultaneous requests.
-      for (let start = 0; start < toUpdate.length; start += 8) {
-        const chunk = toUpdate.slice(start, start + 8)
-        const results = await Promise.all(
-          chunk.map((row) =>
-            supabase
-              .from('usage_daily_stats')
-              .update({ event_count: row.event_count })
-              .eq('id', row.id)
-              .eq('event_count', row.previousCount)
-              .select('id')
-          )
-        )
-
-        for (const result of results) {
-          if (result.error) throw result.error
-          if (!result.data?.length) {
-            throw new Error('ข้อมูลถูกเปลี่ยนแปลงระหว่างบันทึก กรุณาตรวจสอบก่อนลองอีกครั้ง')
-          }
-        }
-      }
-
-      setSavedCountsByDate(dailyCountsByDate)
+      const { error } = await supabase.rpc('vss_usage_save', {p_center:Number(selectedCenterId),p_date:usageDate,p_values:values,p_expected:expected})
+      if (error) throw error
       setEditedUsageCells({})
-      window.alert('บันทึกสถิติรายวันสำเร็จ')
+      setLoadedKey('')
+      setReloadVersion(v => v + 1)
+      window.alert('บันทึกและยืนยันข้อมูลครบ 4 ประเภทแล้ว')
     } catch (error) {
-      console.error('Save daily usage error:', error)
-      setUsageSaveError(error.message || 'เกิดข้อผิดพลาด')
-      window.alert(`บันทึกข้อมูลไม่สำเร็จ: ${error.message || 'เกิดข้อผิดพลาด'}`)
-    } finally {
-      setIsSavingUsage(false)
-    }
+      setUsageSaveError(error.message || 'บันทึกไม่สำเร็จ')
+    } finally { setIsSavingUsage(false) }
   }
 
    /* =========================================
@@ -551,40 +465,39 @@ function UsageStatisticsReport({ profile }) {
         throw new Error('กรุณาบันทึกข้อมูลที่แก้ไขก่อนแชร์ LINE')
     }
 
-    const firstDate = `${reportMonth}-01`
-
-    const lastDate =
-        `${reportMonth}-${String(daysInReportMonth).padStart(2, '0')}`
-
-    const { data, error } = await supabase
-        .from('usage_daily_stats')
-        .select('incident_type, event_count')
-        .eq('center_id', Number(selectedCenterId))
-        .gte('usage_date', firstDate)
-        .lte('usage_date', lastDate)
-
+    const { data, error } = await supabase.rpc('vss_usage_month', {
+      p_center:Number(selectedCenterId),p_month:`${reportMonth}-01`
+    })
     if (error) throw error
+    if (usageDate > today) throw new Error('ไม่สามารถแชร์วันที่ในอนาคต')
+    const totals = Object.fromEntries(
+        incidentTypes.map(t => [t.key, 0])
+    )
 
-    const totals = {
-        unrest: 0,
-        accident: 0,
-        crime: 0,
-        lpr_ai: 0,
-    }
-
-    for (const row of data || []) {
+    for (const row of data.rows || []) {
         if (
-        Object.prototype.hasOwnProperty.call(
-            totals,
-            row.incident_type
-        )
+            row.usage_date <= usageDate &&
+            Object.prototype.hasOwnProperty.call(totals, row.incident_type)
         ) {
-        totals[row.incident_type] +=
-            Number(row.event_count ?? 0)
+            totals[row.incident_type] += Number(row.event_count ?? 0)
         }
     }
 
-    return totals
+    const confirmed = Boolean(data.aggregate) &&
+        reportDates.filter(d => d <= usageDate).every(d => {
+            const rows = (data.statuses || []).filter(
+                s => s.usage_date === d
+            )
+
+            return rows.length > 0 &&
+                rows.every(s => s.confirmed)
+        })
+
+    return {
+        totals,
+        confirmed,
+        legacy: isCenter && !data.aggregate
+    }
     }
 
     /* =========================================
@@ -615,7 +528,7 @@ function UsageStatisticsReport({ profile }) {
 
     try {
         // 1. อ่านยอดรวมจาก Supabase
-        const totals = await loadUsageMonthlyTotals()
+        const {totals, confirmed, legacy} = await loadUsageMonthlyTotals()
 
         // 2. หาชื่อศูนย์ที่กำลังเลือก
         const selectedCenter = centers.find(
@@ -636,6 +549,8 @@ function UsageStatisticsReport({ profile }) {
         centerName,
         reportMonth,
         totals,
+        throughDate: new Intl.DateTimeFormat('th-TH-u-ca-buddhist',{dateStyle:'long',timeZone:'Asia/Bangkok'}).format(new Date(usageDate+'T12:00:00+07:00')),
+        confirmed, legacy,
         })
 
         // 4. เริ่ม LINE LIFF
@@ -719,11 +634,11 @@ function UsageStatisticsReport({ profile }) {
           >
             <div className="usage-report-center-label">
               <strong>
-                {activeSection === 'daily' ? 'บันทึกสถิติรายวัน' : 'ศูนย์ที่จัดทำรายงาน'}
+                {activeSection === 'daily' ? (isCenter ? 'ศูนย์รวมสถิติรายวัน' : 'บันทึกสถิติรายวัน') : 'ศูนย์ที่จัดทำรายงาน'}
               </strong>
               <span>
                 {activeSection === 'daily'
-                  ? 'บันทึกข้อมูลแยกตามวันที่และศูนย์ที่เลือก'
+                  ? (isCenter ? 'รวมอัตโนมัติย้อนหลังตั้งแต่ พ.ศ. 2566 · อ่านอย่างเดียว' : 'บันทึกข้อมูลแยกตามวันที่และศูนย์ที่เลือก')
                   : canManageAllCenters
                     ? 'เลือกศูนย์ที่ต้องการดูสถิติ'
                     : 'ศูนย์ประจำบัญชีผู้ใช้งาน'}
@@ -737,6 +652,7 @@ function UsageStatisticsReport({ profile }) {
                   id="usage-date"
                   type="date"
                   min="2023-01-01"
+                   max={today}
                   value={usageDate}
                   disabled={isSavingUsage}
                   onChange={(event) => handleDateChange(event.target.value)}
@@ -823,10 +739,42 @@ function UsageStatisticsReport({ profile }) {
                 </div>
               )}
 
+
+              {isDataReady && (
+                <section className="vss-usage-status">
+                  <div className="vss-usage-status-head">
+                    <div><strong>สถานะการบันทึกทุกศูนย์</strong>
+                      <small>{usageDate} · {isCenter && !aggregateMode ? 'ข้อมูลย้อนหลังเดิม (ก่อนเริ่มรวมอัตโนมัติ)' : 'ตรวจสอบจากการยืนยันบันทึกจริง'}</small></div>
+                    <button type="button" onClick={handleReloadUsage} disabled={isSavingUsage}>↻ โหลดล่าสุด</button>
+                  </div>
+                  {isCenter && !aggregateMode ? <p>แสดงยอดเดิมของศูนย์ 10 · ไม่สามารถยืนยันความครบถ้วนย้อนหลังได้</p> : <>
+                    <div className="vss-usage-status-summary">
+                      <strong>{selectedStatuses.filter(s => s.confirmed).length}/{selectedStatuses.length} ศูนย์ยืนยันครบ</strong>
+                      <span>{selectedStatuses.filter(s => !s.confirmed && s.recorded > 0).length} ยังไม่ยืนยัน / ไม่ครบ</span>
+                      <span>{selectedStatuses.filter(s => !s.confirmed && s.recorded === 0).length} ยังไม่บันทึก</span>
+                    </div>
+                    {!selectedStatuses.length && <p>ไม่พบศูนย์ต้นทางสำหรับวันที่เลือก กรุณาตรวจการตั้งค่า</p>}
+                    <div className="vss-usage-status-grid">
+                    {selectedStatuses.map(s => <details key={s.center_id} className={`vss-usage-card ${s.confirmed ? 'done' : s.recorded ? 'partial' : 'missing'}`}>
+                      <summary><strong>{s.name}</strong><span>{s.confirmed ? '✓ บันทึกครบ' : s.recorded ? '◷ ยังไม่ยืนยัน' : '○ ยังไม่บันทึก'} · {s.recorded}/4</span></summary>
+                      {s.values != null ? incidentTypes.map(t => <div key={t.key}>{t.label}: <b>{s.values?.[t.key] ?? '—'}</b></div>) : <small>แสดงเฉพาะสถานะการบันทึกของศูนย์อื่น</small>}
+                      {s.confirmed_at && <small>ยืนยัน {new Date(s.confirmed_at).toLocaleString('th-TH', {timeZone:'Asia/Bangkok'})}</small>}
+                    </details>)}
+                    </div>
+                    {isCombined && !allCompleteThroughDate && (
+                        <p className="vss-usage-warn">
+                            ข้อมูลยังยืนยันไม่ครบทุกศูนย์
+                            สามารถแชร์ยอดสะสมที่มีอยู่ได้
+                        </p>
+                    )}
+                  </>}
+                </section>
+              )}
+
               <div className="usage-monthly-panels">
                 <section className="usage-monthly-overview">
                   <div className="usage-monthly-overview-header">
-                    <strong>ภาพรวมเดือนนี้</strong>
+                    <strong>ยอดสะสมถึงวันที่ {usageDate.slice(-2)}</strong>
                     <button
                         type="button"
                         className="usage-monthly-line-button"
@@ -835,7 +783,8 @@ function UsageStatisticsReport({ profile }) {
                             !isDataReady ||
                             isSavingUsage ||
                             isSharingUsageLine ||
-                            hasUnsavedUsage
+                            hasUnsavedUsage ||
+                            usageDate > today
                         }
                         title={
                             hasUnsavedUsage
@@ -851,7 +800,7 @@ function UsageStatisticsReport({ profile }) {
 
                   {incidentTypes.map((item) => {
                     const total = reportDates.reduce(
-                      (sum, date) => sum + Number(dailyCountsByDate[date]?.[item.key] ?? 0),
+                      (sum, date) => sum + (date <= usageDate ? Number(dailyCountsByDate[date]?.[item.key] ?? 0) : 0),
                       0
                     )
                     return (
@@ -864,6 +813,7 @@ function UsageStatisticsReport({ profile }) {
                       </div>
                     )
                   })}
+                  <div className="vss-usage-completion-label">ศูนย์ที่ยืนยันครบ</div>
                 </section>
 
                 <section className="usage-monthly-days-panel">
@@ -920,10 +870,10 @@ function UsageStatisticsReport({ profile }) {
                                 type="number"
                                 min="0"
                                 step="1"
-                                placeholder="0"
-                                disabled={!isDataReady || isSavingUsage || date !== usageDate}
+                                placeholder="—"
+                                disabled={!canWriteSelected || !isDataReady || isSavingUsage || date !== usageDate || date > today}
                                 aria-label={`${item.label} วันที่ ${Number(date.slice(-2))}`}
-                                title={date === usageDate ? 'แก้ไขได้: วันที่เลือก' : 'ล็อกไว้: เลือกวันที่นี้จากช่องวันที่บันทึกสถิติก่อน'}
+                                title={!canWriteSelected ? 'อ่านอย่างเดียว' : date === usageDate ? 'แก้ไขได้: วันที่เลือก' : 'เลือกวันที่เพื่อแก้ไข'}
                                 style={
                                     date === usageDate
                                         ? {
@@ -957,7 +907,7 @@ function UsageStatisticsReport({ profile }) {
                                                 cursor: 'not-allowed',
                                             }
                                     }
-                                value={dailyCountsByDate[date]?.[item.key] ?? 0}
+                                value={dailyCountsByDate[date]?.[item.key] ?? ''}
                                 onFocus={(event) => {
                                   event.target.select()
                                 }}
@@ -969,6 +919,11 @@ function UsageStatisticsReport({ profile }) {
                           ))}
                         </div>
                       ))}
+                      <div className="vss-usage-completion-row">
+                        {reportDates.map(date => { const rows = statusesFor(date); const n = rows.filter(r => r.confirmed).length;
+                          const tone = date > today ? '' : completeFor(date) ? 'done' : n ? 'partial' : 'missing';
+                          return <button type="button" key={date} className={`${tone} ${date === usageDate ? 'selected' : ''}`} onClick={() => handleDateChange(date)} title={`ยืนยันครบ ${n}/${rows.length} ศูนย์`}>{date > today || !rows.length ? '—' : `${n}/${rows.length}`}</button> })}
+                      </div>
                     </div>
                   </div>
                 </section>
@@ -990,7 +945,7 @@ function UsageStatisticsReport({ profile }) {
 
                     <div className="usage-day-color-legend-item">
                     <span className="usage-day-color-swatch usage-day-color-swatch--blue" />
-                    <span>วันที่เลือก / แก้ไขได้</span>
+                    <span>{canWriteSelected ? 'วันที่เลือก / แก้ไขได้' : 'วันที่เลือก / อ่านอย่างเดียว'}</span>
                     </div>
 
                     <div className="usage-day-color-legend-item">
@@ -1000,7 +955,7 @@ function UsageStatisticsReport({ profile }) {
 
                 </div>
 
-                <button
+                {canWriteSelected && <button
                     type="button"
                     className="usage-daily-save-button"
                     onClick={handleSaveUsage}
@@ -1009,20 +964,22 @@ function UsageStatisticsReport({ profile }) {
                     isLoadingUsage ||
                     isSavingUsage ||
                     Boolean(usageLoadError) ||
-                    !hasUnsavedUsage
+                    usageDate > today || !isDataReady
                     }
                 >
                     {isSavingUsage
                     ? 'กำลังบันทึก...'
-                    : 'บันทึกข้อมูล'}
-                </button>
+                    : 'บันทึกและยืนยันข้อมูล'}
+                </button>}
 
                 </div>
 
             </div>
           ) : (
             <UsageYearlyTable
+              key={selectedCenterId}
               selectedCenterId={selectedCenterId}
+              readOnly={!canWriteSelected}
               onDirtyChange={setHasUnsavedYearly}
               onImportingChange={setIsImportingYearly}
               toolbarTarget={yearlyToolbarTarget}
