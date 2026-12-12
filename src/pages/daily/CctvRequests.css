@@ -638,3 +638,15 @@
   background: rgba(175, 39, 77, .28);
   border-color: #dc5178;
 }
+
+/* CCTV_REQUESTS_AVI_SPACING_V1: spacing within request panels only. */
+.cr-wrap .cr-panel > .cr-grid + .cr-note {
+  margin-top: 14px;
+}
+
+.cr-wrap .cr-panel > .cr-upload + .cr-error,
+.cr-wrap .cr-panel > .cr-upload + .cr-muted,
+.cr-wrap .cr-panel > .cr-upload + .cr-files,
+.cr-wrap .cr-panel > .cr-muted + .cr-error {
+  margin-top: 14px;
+}

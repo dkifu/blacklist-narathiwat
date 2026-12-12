@@ -1,3 +1,5 @@
+// CCTV_REQUESTS_ADMIN_ALL_V1
+// CCTV_REQUESTS_CENTRAL_READ_V1
 // CCTV_REQUESTS_RELIABILITY_V1
 // CCTV_REQUESTS_HARD_DELETE_V2
 // CCTV_REQUESTS_CASE_ACTIONS_V1
@@ -67,7 +69,8 @@ const fileType = file => {
       'video/webm',
       'video/x-matroska',
       'video/x-msvideo',
-      'video/avi'
+      'video/avi',
+      'video/msvideo'
     ].includes(file.type) ||
     /\.avi$/i.test(file.name)
   ) return 'video'
@@ -81,7 +84,25 @@ const exportRow = c => [caseLabel(c),c.record_date||'',c.record_time||'',c.opera
   c.latitude ?? '',c.longitude ?? '',c.national_cctv_unit||'']
 const safeName = name => String(name).replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,120)
 
+// CCTV_REQUESTS_AVI_SPACING_V1
+// Validate the AVI container header before normalizing browser MIME metadata.
+// The original file bytes are uploaded unchanged.
+const evidenceContentType = async file => {
+  const mime = String(file.type || '').toLowerCase()
+  const avi = /\.avi$/i.test(file.name) ||
+    ['video/x-msvideo', 'video/avi', 'video/msvideo'].includes(mime)
+  if (!avi) return file.type
+
+  const h = new Uint8Array(await file.slice(0, 12).arrayBuffer())
+  const fourCC = offset => String.fromCharCode(...h.slice(offset, offset + 4))
+  if (h.length !== 12 || fourCC(0) !== 'RIFF' || fourCC(8) !== 'AVI ') {
+    throw new Error('ไฟล์ AVI ไม่ถูกต้อง: ไม่พบ RIFF/AVI header')
+  }
+  return 'video/x-msvideo'
+}
+
 async function uploadObject(file, path, onProgress) {
+  const contentType = await evidenceContentType(file)
   const { data:{session}, error:sessionError } = await supabase.auth.getSession()
   if (sessionError || !session?.access_token) throw new Error('กรุณาเข้าสู่ระบบใหม่')
   const url = String(import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/,'')
@@ -94,7 +115,7 @@ async function uploadObject(file, path, onProgress) {
       retryDelays: [0,3000,5000,10000,20000],
       chunkSize: 6 * 1024 * 1024,
       headers: { authorization:`Bearer ${session.access_token}`, apikey:key },
-      metadata: { bucketName:BUCKET, objectName:path, contentType:file.type, cacheControl:'3600' },
+      metadata: { bucketName:BUCKET, objectName:path, contentType, cacheControl:'3600' },
       removeFingerprintOnSuccess:true,
       onProgress: (uploaded,total) => onProgress(Math.round((uploaded / total)*100)),
       onError: reject,
@@ -141,7 +162,9 @@ export default function CctvRequests({profile}) {
   const manager = role === 'admin' || role === 'supervisor'
   const central = role === 'center' && Number(profile?.center_id) === 10
   const canEdit = manager || (['center','operator'].includes(role) && [1,2,4,7,8,9].includes(Number(profile?.center_id)))
-  const [center,setCenter] = useState(manager ? 1 : Number(profile?.center_id))
+  const canBrowse = canEdit || central
+  const canChooseCenter = manager || central
+  const [center,setCenter] = useState(central ? 0 : manager ? 1 : Number(profile?.center_id))
   const [month,setMonth] = useState(todayTH().slice(0,7))
   const [cases,setCases] = useState([])
   const [officers,setOfficers] = useState([])
@@ -193,18 +216,27 @@ export default function CctvRequests({profile}) {
   const reload = useCallback(async () => {
     const seq = ++listSeq.current
     const current = () => seq === listSeq.current && scopeRef.current === listScope
-    if (!canEdit || !month || !current()) return
+    if (!canBrowse || !month || !current()) return
     setListLoading(true); setLoadedScope(null); setError('')
     setCases([]); setOfficers([]); setOperatorMembers([])
     try {
       const [caseRows,officerRows,memberRows] = await Promise.all([
-        readAllPages(() => supabase.from('cctv_request_cases').select('*').eq('center_id',center)
+        readAllPages(() => (canChooseCenter && center === 0
+          ? supabase.from('cctv_request_cases').select('*').in('center_id',[1,2,4,7,8,9])
+          : supabase.from('cctv_request_cases').select('*').eq('center_id',center))
           .gte('report_date',`${month}-01`).lt('report_date',monthAfter(month))
           .order('created_at',{ascending:false}).order('id',{ascending:false}), current),
-        readAllPages(() => supabase.from('cctv_request_officers').select('*').eq('center_id',center)
-          .eq('is_active',true).order('full_name').order('id'), current),
-        readAllPages(() => supabase.from('center_members').select('id,name,rank,center_id,active')
-          .eq('center_id',center).eq('active',true).order('name').order('id'), current),
+        readAllPages(() => {
+          let q = supabase.from('cctv_request_officers').select('*')
+          q = canChooseCenter && center === 0 ? q.in('center_id',[1,2,4,7,8,9]) : q.eq('center_id',center)
+          if (!central) q = q.eq('is_active',true)
+          return q.order('full_name').order('id')
+        }, current),
+        central ? Promise.resolve([]) : readAllPages(() => {
+          let q = supabase.from('center_members').select('id,name,rank,center_id,active')
+          q = canChooseCenter && center === 0 ? q.in('center_id',[1,2,4,7,8,9]) : q.eq('center_id',center)
+          return q.eq('active',true).order('name').order('id')
+        }, current),
       ])
       if (!current()) return
       setCases(caseRows || [])
@@ -213,7 +245,7 @@ export default function CctvRequests({profile}) {
       setLoadedScope(listScope)
     } catch(e) { if(current()) setError(errMessage(e)) }
     finally { if(current()) setListLoading(false) }
-  },[canEdit,center,month,listScope])
+  },[canBrowse,canChooseCenter,central,center,month,listScope])
   useEffect(()=>{ reload(); return ()=>{ ++listSeq.current } },[reload])
   useEffect(()=>()=>{ ++caseSeq.current },[])
   useEffect(()=>{ if(!active) setForm(blankForm(center)) },[center,active])
@@ -309,7 +341,10 @@ export default function CctvRequests({profile}) {
           .slice(0, 1)
           .map(x => x.officer_id)
       )
-      if(c.camera_inventory_id){
+      if(central && c.camera_name){
+        setCamera({name:c.camera_name,latitude:c.latitude,longitude:c.longitude,network_type:c.network_type})
+      }
+      if(!central && c.camera_inventory_id){
         const {data:cam,error:camError} = await supabase.from('camera_inventory')
           .select('id,name,ip,service_box,latitude,longitude,network_type')
           .eq('id',c.camera_inventory_id).maybeSingle()
@@ -323,7 +358,7 @@ export default function CctvRequests({profile}) {
   }
   // CCTV_REQUESTS_HARD_DELETE_V2: permanent deletion for authorized drafts only.
   const removeDraftCase = async c => {
-    if (!c?.id || c.status !== 'draft' || busy) return
+    if (!canEdit || !c?.id || c.status !== 'draft' || busy) return
     if (!window.confirm(
       `ลบเคสแบบร่าง ${caseLabel(c)} พร้อมไฟล์หลักฐานทั้งหมดอย่างถาวร?\n` +
       'การลบนี้ย้อนกลับไม่ได้ และจะลบประวัติที่ผูกกับเคสนี้ด้วย'
@@ -384,7 +419,7 @@ export default function CctvRequests({profile}) {
     }
   }
 
-  const newCase = () => {if(busy || !listReady)return; ++caseSeq.current; setActive({status:'draft'});setForm(blankForm(center));setCaseFiles([]);setOfficerIds([]);setCamera(null);setError('');setMessage('');setSelectedImage(null);setLpaSubtype('');setPlateLetters('');setPlateNumber('');setPlateProvince('');setLprSelections(newLprSelections());setLprSavedSelections(newLprSelections())}
+  const newCase = () => {if(!canEdit || busy || !listReady)return; if(!Object.prototype.hasOwnProperty.call(CENTER_NAMES,center)){setError('กรุณาเลือกศูนย์ก่อนสร้างเคสใหม่');return} ++caseSeq.current; setActive({status:'draft'});setForm(blankForm(center));setCaseFiles([]);setOfficerIds([]);setCamera(null);setError('');setMessage('');setSelectedImage(null);setLpaSubtype('');setPlateLetters('');setPlateNumber('');setPlateProvince('');setLprSelections(newLprSelections());setLprSavedSelections(newLprSelections())}
   const findCamera = async () => {
     if(busy || readOnly)return
     const seq = ++cameraSeq.current
@@ -504,9 +539,9 @@ export default function CctvRequests({profile}) {
   }
   const performUpload = async (file,type) => {
     if(!active?.id || active.status !== 'draft')throw new Error('กรุณาบันทึกแบบร่างก่อนแนบหลักฐาน')
-    if(!type) throw new Error('รองรับ PDF / JPG / PNG / WEBP / MP4 / MOV / WEBM / MKV เท่านั้น')
+    if(!type) throw new Error('รองรับ PDF / JPG / PNG / WEBP / MP4 / MOV / WEBM / MKV / AVI เท่านั้น')
     const used=caseFiles.reduce((n,f)=>n+Number(f.file_size_bytes),0)
-    if(!file.size || file.size+used>LIMIT)throw new Error(`ไฟล์รวมเกิน 200 MiB (เหลือ ${readableSize(LIMIT-used)})`)
+    if(!file.size || file.size+used>LIMIT)throw new Error(`ไฟล์รวมเกิน 200 MB (เหลือ ${readableSize(LIMIT-used)})`)
     
     
     const extension = (
@@ -518,11 +553,16 @@ export default function CctvRequests({profile}) {
 
     let uploaded=false
     try{
-      await uploadObject(file,path,setProgress);uploaded=true
+      try {
+        await uploadObject(file,path,setProgress)
+        uploaded=true
+      } catch (uploadError) {
+        throw new Error(`Storage upload: ${errMessage(uploadError)}`)
+      }
       const {error:regError}=await supabase.rpc('cctv_request_register_file',{
         p_case_id:active.id,p_storage_path:path,p_file_type:type,p_file_name:file.name,
       })
-      if(regError)throw regError
+      if(regError)throw new Error(`Register file (RPC): ${errMessage(regError)}`)
     }catch(e){
       if(uploaded){
         try {
@@ -553,7 +593,7 @@ export default function CctvRequests({profile}) {
     if(files.some(f=>!fileType(f))) {setError('พบไฟล์ชนิดที่ไม่รองรับ');return}
     const pendingBytes=files.reduce((n,f)=>n+f.size,0)
     if(caseFiles.reduce((n,f)=>n+Number(f.file_size_bytes),0)+pendingBytes>LIMIT) {
-      setError('ขนาดรวมของไฟล์ที่เลือกและหลักฐานเดิมเกิน 200 MiB');return
+      setError('ขนาดรวมของไฟล์ที่เลือกและหลักฐานเดิมเกิน 200 MB');return
     }
     setBusy('upload');setError('');setProgress(0)
     try{
@@ -636,7 +676,8 @@ export default function CctvRequests({profile}) {
     setBusy('zip');setError('')
     try{
       const zip=new JSZip(), wb=XLSX.utils.book_new(), sheet=XLSX.utils.aoa_to_sheet([
-        REPORT_COLUMNS,...items.map(exportRow),
+        canChooseCenter ? ['ศูนย์',...REPORT_COLUMNS] : REPORT_COLUMNS,
+        ...items.map(c => canChooseCenter ? [CENTER_NAMES[c.center_id]||c.center_id,...exportRow(c)] : exportRow(c)),
       ])
       XLSX.utils.book_append_sheet(wb,sheet,'CCTV REQUESTS')
       zip.file('summary.xlsx',XLSX.write(wb,{type:'array',bookType:'xlsx'}))
@@ -646,8 +687,8 @@ export default function CctvRequests({profile}) {
         if(loadError)throw loadError
         total+=(files||[]).reduce((sum,f)=>sum+Number(f.file_size_bytes),0)
         // Keep large monthly exports out of the browser heap (server-side streaming is a later phase).
-        if(total>500*1024*1024)throw new Error('เดือนนี้มีหลักฐานเกิน 500 MiB กรุณาแบ่งช่วงส่งออกหรือใช้บริการ ZIP แบบสตรีมบนเซิร์ฟเวอร์')
-        const folder=zip.folder(`${safeName(caseLabel(c))}_${c.id}`)
+        if(total>500*1024*1024)throw new Error('เดือนนี้มีหลักฐานเกิน 500 MB กรุณาแบ่งช่วงส่งออกหรือใช้บริการ ZIP แบบสตรีมบนเซิร์ฟเวอร์')
+        const folder=zip.folder(`${canChooseCenter ? `${safeName(CENTER_NAMES[c.center_id]||c.center_id)}_` : ''}${safeName(caseLabel(c))}_${c.id}`)
         folder.file('case.json',JSON.stringify(c,null,2))
         for(const f of files||[]){
           const {data:blob,error:dErr}=await supabase.storage.from(BUCKET).download(f.storage_path)
@@ -681,10 +722,11 @@ export default function CctvRequests({profile}) {
     setEvidenceZoom(false)
   }
 
-  const selectedOfficerNames=officers.filter(o=>officerIds.includes(o.id))
+  const caseOfficers=officers.filter(o=>Number(o.center_id)===Number(form.center_id))
+  const caseMembers=operatorMembers.filter(m=>Number(m.center_id)===Number(form.center_id))
+  const selectedOfficerNames=caseOfficers.filter(o=>officerIds.includes(o.id))
 
-  if(central) return <div className="cr-wrap"><div className="cr-panel">บัญชี ศปก.ตร.สน. ดูได้เฉพาะแดชบอร์ดยอดรวมที่งานชั่วโมงที่ 8 ไม่สามารถเปิดรายละเอียดเคสหรือหลักฐานรายศูนย์ได้</div></div>
-  if(!canEdit)return <div className="cr-wrap"><div className="cr-error">บัญชีนี้ไม่ได้รับสิทธิ์จัดการ CCTV REQUESTS</div></div>
+  if(!canBrowse)return <div className="cr-wrap"><div className="cr-error">บัญชีนี้ไม่ได้รับสิทธิ์จัดการ CCTV REQUESTS</div></div>
 
   return <div className="cr-wrap">
     
@@ -720,10 +762,11 @@ export default function CctvRequests({profile}) {
           </button>
         )}
 
-        {!active && (
+        {!active && canEdit && (
           <button
             className="cr-btn cr-primary"
-            disabled={Boolean(busy)||!listReady}
+            disabled={Boolean(busy)||!listReady||center===0}
+            title={center===0 ? "เลือกศูนย์ก่อนสร้างเคสใหม่" : undefined}
             onClick={newCase}
           >
             <Plus size={17} />
@@ -735,10 +778,11 @@ export default function CctvRequests({profile}) {
 
     {error && <div className="cr-error" role="alert">{error}</div>}
     {message && <div className="cr-note">{message}</div>}
+    {central && <div className="cr-panel cr-muted">ศปก.ตร.สน. · ดูข้อมูลและหลักฐานได้ทุกศูนย์ (อ่านอย่างเดียว)</div>}
 
     {!active ? <>
       <div className="cr-panel cr-filters">
-        {manager && <Field label="ศูนย์"><select value={center} disabled={Boolean(busy)} onChange={e=>setCenter(Number(e.target.value))}>{Object.entries(CENTER_NAMES).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></Field>}
+        {canChooseCenter && <Field label="ศูนย์"><select value={center} disabled={Boolean(busy)} onChange={e=>setCenter(Number(e.target.value))}><option value={0}>ทุกศูนย์</option>{Object.entries(CENTER_NAMES).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></Field>}
         <Field label="เดือน"><input type="month" disabled={Boolean(busy)} value={month} onChange={e=>{if(e.target.value){setMonth(e.target.value);setZipFrom('');setZipTo('')}}}/></Field>
         <Field label="ค้นหา"><div className="cr-input-icon"><Search size={16}/><input placeholder="เลขเคส / IP / Operator" value={search} onChange={e=>setSearch(e.target.value)}/></div></Field>
         <button className="cr-btn" disabled={Boolean(busy)||listLoading} onClick={reload}><RefreshCw size={15}/> รีเฟรช</button>
@@ -749,6 +793,7 @@ export default function CctvRequests({profile}) {
         <Field label="ZIP ถึงวันที่"><input type="date" value={zipTo} min={zipFrom||`${month}-01`} disabled={Boolean(busy)} onChange={e=>setZipTo(e.target.value)}/></Field>
         <button className="cr-btn" disabled={!listReady||!zipRangeValid||!zipCases.length||Boolean(busy)} onClick={()=>downloadZip(zipCases)}><FileArchive size={15}/> ZIP ({listReady?zipCases.length:0} เคส)</button>
       </div>
+      {manager && center===0 && <p className="cr-muted">กำลังดูทุกศูนย์ · หากต้องการสร้างเคสใหม่ กรุณาเลือกศูนย์ก่อน</p>}
       {!listReady && <div className="cr-panel cr-muted">{listLoading||loadedScope!==listScope&&!error?'กำลังโหลดข้อมูล...':'ยังโหลดข้อมูลไม่สำเร็จ กรุณารีเฟรช'}</div>}
       {listReady && <>
       <div className="cr-metrics">
@@ -758,12 +803,12 @@ export default function CctvRequests({profile}) {
         <div><span>เคส LPR</span><strong>{cases.filter(c=>c.alarm_source==='LPR').length}</strong></div>
       </div>
       <div className="cr-panel cr-table-wrap"><table className="cr-table"><thead><tr><th>เลขเคส</th><th>วันที่ข้อมูล</th><th>กล้อง / IP</th><th>ที่มา</th><th>สถานะ</th><th></th></tr></thead><tbody>
-        {visibleCases.map(c=><tr key={c.id}><td><b>{caseLabel(c)}</b></td><td>{c.report_date}<br/><small>{SHIFTS[c.shift]}</small></td>
+        {visibleCases.map(c=><tr key={c.id}><td><b>{caseLabel(c)}</b>{canChooseCenter&&<><br/><small>{CENTER_NAMES[c.center_id]||c.center_id}</small></>}</td><td>{c.report_date}<br/><small>{SHIFTS[c.shift]}</small></td>
           <td>{c.camera_name||'-'}<br/><small>{c.camera_ip||'-'}</small></td><td>{c.alarm_source||'-'}</td>
           <td><span className={`cr-status cr-${c.status}`}>{c.status==='submitted'?'ส่งแล้ว':c.status==='draft'?'แบบร่าง':'ยกเลิก'}</span></td>
           <td>
             <div className="cr-case-row-actions">
-              {c.status === 'draft' ? <>
+              {canEdit && c.status === 'draft' ? <>
                 <button type="button" className="cr-btn"
                   disabled={Boolean(busy)} onClick={()=>openCase(c)}
                   title="เปิดเคสแบบร่างเพื่อแก้ไข">
@@ -820,9 +865,9 @@ export default function CctvRequests({profile}) {
           <select disabled={readOnly} value={form.operator_name||''}
             onChange={e=>setField('operator_name',e.target.value)}>
             <option value="">เลือก Operator ผู้ทำเคส</option>
-            {form.operator_name && !operatorMembers.some(m=>m.name===form.operator_name) &&
+            {form.operator_name && !caseMembers.some(m=>m.name===form.operator_name) &&
               <option value={form.operator_name}>{form.operator_name} (ข้อมูลเดิม)</option>}
-            {operatorMembers.map(m=><option key={m.id} value={m.name}>
+            {caseMembers.map(m=><option key={m.id} value={m.name}>
               {[m.rank,m.name].filter(Boolean).join(' ')}
             </option>)}
           </select>
@@ -886,7 +931,7 @@ export default function CctvRequests({profile}) {
       
         
       <div className="cr-officers">
-        {officers.map(o => (
+        {caseOfficers.map(o => (
           <label key={o.id} className="cr-officer">
             <input
               type="radio"
@@ -912,11 +957,11 @@ export default function CctvRequests({profile}) {
       </div>
 
                 
-        {!officers.length&&<p className="cr-muted">ยังไม่มีรายชื่อในทะเบียนของศูนย์นี้</p>}
+        {!caseOfficers.length&&<p className="cr-muted">ยังไม่มีรายชื่อในทะเบียนของศูนย์นี้</p>}
         {newOfficer&&!readOnly&&<div className="cr-officer-add cr-grid">{[['rank_name','ยศ'],['full_name','ชื่อ-สกุล'],['position_name','ตำแหน่ง'],['affiliation','สังกัด'],['phone_number','เบอร์โทร']].map(([key,label])=><Field key={key} label={label}><input value={officerForm[key]} onChange={e=>setOfficerForm(v=>({...v,[key]:e.target.value}))}/></Field>)}<button className="cr-btn cr-primary" disabled={Boolean(busy)} onClick={addOfficer}><Plus size={16}/> บันทึกเจ้าหน้าที่</button></div>}
         {readOnly&&active.officers_snapshot?.length>0&&<p className="cr-muted">ข้อมูลผู้ขอขณะส่งเคส: {active.officers_snapshot.map(x=>`${x.rank_name||''} ${x.full_name}`).join(', ')}</p>}
       </div>
-      <div className="cr-panel"><div className="cr-section-head"><h3>3. หลักฐานแนบเคส</h3><b>{readableSize(fileBytes)} / 200 MiB</b></div>
+      <div className="cr-panel"><div className="cr-section-head"><h3>3. หลักฐานแนบเคส</h3><b>{readableSize(fileBytes)} / 200 MB</b></div>
         <div className="cr-usage"><div style={{width:`${Math.min(100,(fileBytes/LIMIT)*100)}%`}}/></div>
         {!saved&&<p className="cr-muted">บันทึกแบบร่างก่อน จึงจะแนบไฟล์ได้</p>}
         
@@ -963,14 +1008,14 @@ export default function CctvRequests({profile}) {
             </span>
 
             <span className="cr-upload-types">
-              PDF · JPG · PNG · WEBP · MP4 · MOV · WEBM · MKV
-              (รวมไม่เกิน 200 MiB)
+              PDF · JPG · PNG · WEBP · MP4 · MOV · WEBM · MKV · AVI
+              (รวมไม่เกิน 200 MB)
             </span>
 
             <input
               type="file"
               multiple
-              accept="application/pdf,image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,video/x-matroska"
+              accept="application/pdf,image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,video/x-matroska,video/x-msvideo,video/avi,video/msvideo,.avi"
               disabled={Boolean(busy)}
               onChange={attachFiles}
             />
