@@ -1,3 +1,4 @@
+// CCTV_REQUESTS_CASE_WORKFLOW_V1
 // CCTV_REQUESTS_ADMIN_ALL_V1
 // CCTV_REQUESTS_CENTRAL_READ_V1
 // CCTV_REQUESTS_RELIABILITY_V1
@@ -17,6 +18,8 @@ import * as XLSX from 'xlsx'
 import { supabase } from '../../lib/supabase'
 import './CctvRequests.css'
 import CctvLprMonthlyReport from './CctvLprMonthlyReport'
+import CctvRequestLineShare from './CctvRequestLineShare'
+import { Share2 } from 'lucide-react'
 
 const BUCKET = 'cctv-request-assets'
 const LIMIT = 200 * 1024 * 1024
@@ -170,6 +173,12 @@ export default function CctvRequests({profile}) {
   const [officers,setOfficers] = useState([])
   const [operatorMembers,setOperatorMembers] = useState([])
   const [active,setActive] = useState(null)
+  const [editingSubmitted,setEditingSubmitted] = useState(false)
+  const [pendingAdds,setPendingAdds] = useState([])
+  const [pendingDeletes,setPendingDeletes] = useState([])
+  const [pendingThumbs,setPendingThumbs] = useState({})
+  const [downloadIds,setDownloadIds] = useState([])
+  const [lineCaseId,setLineCaseId] = useState(null)
   const [form,setForm] = useState(() => blankForm(manager ? 1 : Number(profile?.center_id)))
   const [caseFiles,setCaseFiles] = useState([])
   const [lpaSubtype,setLpaSubtype] = useState('')
@@ -209,8 +218,19 @@ export default function CctvRequests({profile}) {
   const [previewUrl,setPreviewUrl] = useState('')
   const lprReportRef = useRef(null)
   const saved = Boolean(active?.id)
-  const readOnly = (Boolean(active) && active.status !== 'draft') || !canEdit
-  const canGenerateLpr = saved && !readOnly && Number(form.event_type_code) === 4 && lpaSubtype === 'LPR' && ['plate','face','overview'].every(k=>Boolean(lprSelections[k])) && new Set(Object.values(lprSelections)).size === 3 && ['plate','face','overview'].every(k=>lprSelections[k]===lprSavedSelections[k])
+  const readOnly = (Boolean(active) && active.status !== 'draft' && !(editingSubmitted && active.status==='submitted')) || !canEdit
+  const isRevision = editingSubmitted && active?.status==='submitted' && canEdit
+  const revisionFiles = isRevision ? [...caseFiles.filter(f=>!pendingDeletes.includes(f.id)),...pendingAdds] : caseFiles
+  const persistedVisibleFiles = caseFiles.filter(f=>!isRevision||!pendingDeletes.includes(f.id))
+  const pickedDownloads = persistedVisibleFiles.filter(f=>downloadIds.includes(f.id))
+  const pickedBytes = pickedDownloads.reduce((n,f)=>n+Number(f.file_size_bytes||0),0)
+  const resetRevision = () => {setEditingSubmitted(false);setPendingAdds([]);setPendingDeletes([]);setDownloadIds([]);setNewOfficer(false)}
+  useEffect(()=>{
+    const entries=pendingAdds.filter(f=>f.file_type==='image'||f.file_type==='lpr_report').map(f=>[f.id,URL.createObjectURL(f.file)])
+    setPendingThumbs(Object.fromEntries(entries))
+    return ()=>entries.forEach(([,url])=>URL.revokeObjectURL(url))
+  },[pendingAdds])
+  const canGenerateLpr = saved && !readOnly && (!isRevision || (pendingAdds.length===0 && pendingDeletes.length===0 && ['case_reference','report_date','shift','record_date','record_time','operator_name','event_type_code','alarm_source','event_date','event_time','event_description','national_cctv_unit','camera_ip'].every(k=>String(form[k]??'')===String(active?.[k]??'')))) && Number(form.event_type_code) === 4 && lpaSubtype === 'LPR' && ['plate','face','overview'].every(k=>Boolean(lprSelections[k])) && new Set(Object.values(lprSelections)).size === 3 && ['plate','face','overview'].every(k=>lprSelections[k]===lprSavedSelections[k])
   const setField = (k,v) => setForm(f=>({...f,[k]:v}))
 
   const reload = useCallback(async () => {
@@ -302,8 +322,9 @@ export default function CctvRequests({profile}) {
     return () => window.removeEventListener('keydown', onPreviewKey)
   }, [caseFiles, evidenceViewerId])
 
-  const openCase = async c => {
-    if (busy || !listReady) return
+  const openCase = async (c,startEditing=false) => {
+    if (busy || (!listReady && c.id!==active?.id)) return
+    resetRevision()
     const seq = ++caseSeq.current
     setBusy('open')
     setError('');setMessage('');setActive(c);setCamera(null)
@@ -313,6 +334,12 @@ export default function CctvRequests({profile}) {
     setLprSelections(newLprSelections());setLprSavedSelections(newLprSelections())
 
     try {
+      const {data:fresh,error:freshError}=await supabase.from('cctv_request_cases').select('*').eq('id',c.id).single()
+      if(seq !== caseSeq.current)return
+      if(freshError)throw freshError
+      c=fresh
+      setActive(c);setForm({...blankForm(c.center_id),...c,event_type_code:c.event_type_code||''})
+      if(startEditing && c.status==='submitted' && typeof c.cr_edit_revision!=='number')throw new Error('ยังไม่ได้ติดตั้ง SQL สำหรับแก้ไขเคสหลังส่ง')
       const [files,related,lpaDetails] = await Promise.all([
         supabase.from('cctv_request_files').select('*').eq('case_id',c.id).order('created_at'),
         supabase.from('cctv_request_case_officers').select('officer_id').eq('case_id',c.id),
@@ -352,6 +379,7 @@ export default function CctvRequests({profile}) {
         if(camError) throw camError
         if(cam){setCamera(cam);setForm(f=>({...f,network_type:cam.network_type}))}
       }
+      if(seq===caseSeq.current && startEditing && canEdit && c.status==='submitted')setEditingSubmitted(true)
     } catch(e){
       if(seq === caseSeq.current){setActive(null);setCaseFiles([]);setError(errMessage(e))}
     } finally {if(seq === caseSeq.current)setBusy('')}
@@ -419,7 +447,7 @@ export default function CctvRequests({profile}) {
     }
   }
 
-  const newCase = () => {if(!canEdit || busy || !listReady)return; if(!Object.prototype.hasOwnProperty.call(CENTER_NAMES,center)){setError('กรุณาเลือกศูนย์ก่อนสร้างเคสใหม่');return} ++caseSeq.current; setActive({status:'draft'});setForm(blankForm(center));setCaseFiles([]);setOfficerIds([]);setCamera(null);setError('');setMessage('');setSelectedImage(null);setLpaSubtype('');setPlateLetters('');setPlateNumber('');setPlateProvince('');setLprSelections(newLprSelections());setLprSavedSelections(newLprSelections())}
+  const newCase = () => {if(!canEdit || busy || !listReady)return; resetRevision(); if(!Object.prototype.hasOwnProperty.call(CENTER_NAMES,center)){setError('กรุณาเลือกศูนย์ก่อนสร้างเคสใหม่');return} ++caseSeq.current; setActive({status:'draft'});setForm(blankForm(center));setCaseFiles([]);setOfficerIds([]);setCamera(null);setError('');setMessage('');setSelectedImage(null);setLpaSubtype('');setPlateLetters('');setPlateNumber('');setPlateProvince('');setLprSelections(newLprSelections());setLprSavedSelections(newLprSelections())}
   const findCamera = async () => {
     if(busy || readOnly)return
     const seq = ++cameraSeq.current
@@ -485,6 +513,10 @@ export default function CctvRequests({profile}) {
         p_event_time:form.event_time||null,p_event_description:form.event_description||null,
         p_national_cctv_unit:form.national_cctv_unit||null,
       }
+      if(isRevision){
+        const updated = await saveSubmittedRevision(payload)
+        return updated
+      }
       const {data:id,error:saveError}=await supabase.rpc('cctv_request_save_draft_manual',payload)
       if(saveError)throw saveError
       if(!id)throw new Error('บันทึกเคสแล้วแต่ไม่ได้รับ ID กรุณารีเฟรชรายการก่อนลองใหม่')
@@ -520,6 +552,77 @@ export default function CctvRequests({profile}) {
     } catch(e){setError(errMessage(e));return null}
     finally{if(!keepBusy)setBusy('')}
   }
+  // Evidence changes for submitted cases are staged locally until Save.
+  const stageRevisionFiles = (files,forcedType=null) => {
+    if(!isRevision||!files.length)return
+    const added=files.map(file=>({id:crypto.randomUUID(),file,file_name:file.name,file_type:forcedType||fileType(file),file_size_bytes:file.size}))
+    if(added.some(f=>!f.file_type||!f.file_size_bytes)){setError('พบไฟล์ชนิดที่ไม่รองรับหรือไฟล์ว่าง');return}
+    const bytes=[...revisionFiles,...added].reduce((n,f)=>n+Number(f.file_size_bytes||0),0)
+    if(bytes>LIMIT){setError('ขนาดหลักฐานรวมหลังแก้ไขเกิน 200 MB');return}
+    if(pendingAdds.length+added.length>200){setError('แนบเพิ่มได้ไม่เกิน 200 ไฟล์ต่อการบันทึก');return}
+    setPendingAdds(old=>[...old,...added]);setError('');setMessage('เพิ่มไฟล์ในรายการรอบันทึกแล้ว')
+  }
+  const stageRevisionDelete = f => {
+    if(!isRevision||!window.confirm(`นำ ${f.file_name} ออกจากเคสเมื่อบันทึกการแก้ไข?`))return
+    if(pendingAdds.some(x=>x.id===f.id))setPendingAdds(old=>old.filter(x=>x.id!==f.id))
+    else setPendingDeletes(old=>old.includes(f.id)?old:[...old,f.id])
+    setDownloadIds(old=>old.filter(id=>id!==f.id))
+    setLprSelections(old=>Object.fromEntries(Object.entries(old).map(([k,v])=>[k,v===f.id?'':v])))
+    if(selectedImage?.id===f.id)setSelectedImage(null)
+    if(evidenceViewerId===f.id)setEvidenceViewerId(null)
+  }
+  const saveSubmittedRevision = async payload => {
+    if(!isRevision||!active?.id||typeof active.cr_edit_revision!=='number')throw new Error('กรุณาเปิดเคสใหม่และตรวจสอบ SQL')
+    const entries=pendingAdds.map(f=>({temp_id:f.id,path:`${active.id}/${crypto.randomUUID()}${(f.file.name.match(/\.[a-z0-9]{1,8}$/i)?.[0]||'').toLowerCase()}`,type:f.file_type,name:f.file_name,file:f.file}))
+    const uploaded=[]
+    const pLpa={
+      p_case_id:active.id,p_subtype:Number(form.event_type_code)===4?lpaSubtype:null,
+      p_plate_letters:lpaSubtype==='LPR'?plateLetters:null,p_plate_number:lpaSubtype==='LPR'?plateNumber:null,p_plate_province:lpaSubtype==='LPR'?plateProvince:null,
+      p_plate_image_id:lpaSubtype==='LPR'?(lprSelections.plate||null):null,p_face_image_id:lpaSubtype==='LPR'?(lprSelections.face||null):null,p_overview_image_id:lpaSubtype==='LPR'?(lprSelections.overview||null):null,
+    }
+    let data, rpcStarted=false, rollbackConfirmed=false
+    try{
+      if(entries.length){
+        const {error:re}=await supabase.rpc('cr_reserve_revision_uploads',{p_case_id:active.id,p_expected_revision:active.cr_edit_revision,p_paths:entries.map(f=>f.path)})
+        if(re)throw re
+        for(const f of entries){uploaded.push(f.path);await uploadObject(f.file,f.path,setProgress)}
+      }
+      rpcStarted=true
+      const response=await supabase.rpc('cr_save_submitted_revision',{
+        p_case_id:active.id,p_expected_revision:active.cr_edit_revision,p_payload:payload,p_lpa:pLpa,p_officer_ids:officerIds.slice(0,1),
+        p_uploads:entries.map(({file,...meta})=>meta),p_remove_ids:pendingDeletes,
+      })
+      if(response.error){rollbackConfirmed=/^[0-9A-Z]{5}$/.test(String(response.error.code||''));throw response.error}
+      data=response.data
+      if(!data?.case?.id||data.case.status!=='submitted')throw new Error('ไม่ได้รับผลยืนยันการบันทึก กรุณาเปิดเคสใหม่')
+    }catch(e){
+      // A timeout may mean the transaction actually succeeded. Never delete a registered file.
+      if(uploaded.length&&(!rpcStarted||rollbackConfirmed)){
+        try{
+          const {data:registered,error:check}=await supabase.from('cctv_request_files').select('storage_path').eq('case_id',active.id).in('storage_path',uploaded)
+          if(!check){const unused=uploaded.filter(p=>!(registered||[]).some(f=>f.storage_path===p));if(unused.length)await supabase.storage.from(BUCKET).remove(unused)}
+        }catch{}
+      }
+      if(rpcStarted&&!rollbackConfirmed)throw new Error(`${errMessage(e)} · ยังยืนยันผลไม่ได้ กรุณายกเลิก/เปิดเคสใหม่เพื่อตรวจสอบก่อนบันทึกซ้ำ (ไม่ลบไฟล์พักอัตโนมัติ)` )
+      throw e
+    }finally{setProgress(0)}
+    const updated=data.case,d=data.lpa||{}
+    const picks={plate:d.plate_image_id||'',face:d.face_image_id||'',overview:d.overview_image_id||''}
+    setActive(updated);setForm({...blankForm(updated.center_id),...updated,event_type_code:updated.event_type_code||''})
+    setCaseFiles(data.files||[]);setLpaSubtype(d.subtype||'');setPlateLetters(d.plate_letters||'');setPlateNumber(d.plate_number||'');setPlateProvince(d.plate_province||'');setLprSelections(picks);setLprSavedSelections({...picks});setLprRefresh(n=>n+1);resetRevision()
+    let cleanupWarning=''
+    const paths=data.cleanup_paths||[]
+    if(paths.length){
+      try{const {error:cleanup}=await supabase.storage.from(BUCKET).remove(paths);if(cleanup)throw cleanup}
+      catch(e){cleanupWarning=` · ลบรายการแล้ว แต่ล้าง Storage ไม่สำเร็จ: ${errMessage(e)}`}
+    }
+    await reload()
+    setMessage(`บันทึกการแก้ไข ${caseLabel(updated)} สำเร็จ · สถานะส่งแล้ว${cleanupWarning}`)
+    return updated
+  }
+  const cancelRevision = () => {
+    if(isRevision&&window.confirm('ยกเลิกการแก้ไขที่ยังไม่ได้บันทึก?'))openCase(active)
+  }
   const addOfficer = async () => {
     if(!officerForm.full_name.trim()) {setError('กรอกชื่อ-สกุลก่อนค่ะ');return}
     setBusy('officer');setError('')
@@ -533,7 +636,7 @@ export default function CctvRequests({profile}) {
       setOfficerIds([id]);setNewOfficer(false)
       setOfficerForm({rank_name:'',full_name:'',position_name:'',affiliation:'',phone_number:''})
       await reload()
-      setMessage('เพิ่มเจ้าหน้าที่ในทะเบียนและเลือกให้เคสแล้ว กดบันทึกแบบร่างเพื่อยืนยันการผูกเคส')
+      setMessage(isRevision?'เพิ่มในทะเบียนแล้ว · กดบันทึกการแก้ไขเพื่อผูกกับเคส':'เพิ่มเจ้าหน้าที่ในทะเบียนและเลือกให้เคสแล้ว กดบันทึกแบบร่างเพื่อยืนยันการผูกเคส')
     }catch(e){setError(errMessage(e))}
     finally{setBusy('')}
   }
@@ -589,7 +692,8 @@ export default function CctvRequests({profile}) {
       source.target.value = ''
     }
 
-    if(!files.length)return
+    if(!files.length||readOnly||busy)return
+    if(isRevision){stageRevisionFiles(files);return}
     if(files.some(f=>!fileType(f))) {setError('พบไฟล์ชนิดที่ไม่รองรับ');return}
     const pendingBytes=files.reduce((n,f)=>n+f.size,0)
     if(caseFiles.reduce((n,f)=>n+Number(f.file_size_bytes),0)+pendingBytes>LIMIT) {
@@ -609,6 +713,8 @@ export default function CctvRequests({profile}) {
     }finally{setBusy('');setProgress(0)}
   }
   const removeFile = async f => {
+    if(readOnly||busy)return
+    if(isRevision){stageRevisionDelete(f);return}
     if(!window.confirm(`ลบหลักฐาน ${f.file_name} ?`))return
     setBusy('delete');setError('')
     try{
@@ -650,6 +756,7 @@ export default function CctvRequests({profile}) {
       const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
       if(!blob)throw new Error('สร้างภาพรายงานไม่สำเร็จ')
       const file=new File([blob],`LPR_${safeName(caseLabel(active))}.png`,{type:'image/png'})
+      if(isRevision){stageRevisionFiles([file],'lpr_report');return}
       await performUpload(file,'lpr_report')
       const {data}=await supabase.from('cctv_request_files').select('*').eq('case_id',active.id).order('created_at')
       setCaseFiles(data||[]);setMessage('สร้างและแนบภาพรายงาน LPR แล้ว')
@@ -657,8 +764,8 @@ export default function CctvRequests({profile}) {
     finally{setBusy('')}
   }
   const submit = async () => {
-    if(!saved || readOnly || busy)return
-    if(!window.confirm(`ยืนยันบันทึกข้อมูลล่าสุดและส่งเคส ${String(form.case_reference || caseLabel(active))}? หลังส่งจะแก้ไขไม่ได้`))return
+    if(!saved || readOnly || busy || active.status!=='draft')return
+    if(!window.confirm(`ยืนยันบันทึกข้อมูลล่าสุดและส่งเคส ${String(form.case_reference || caseLabel(active))}? หลังส่งสามารถแก้ไขได้ตามสิทธิ์`))return
     setBusy('submit');setError('');setMessage('')
     try{
       const updated = await saveCase({keepBusy:true})
@@ -702,6 +809,24 @@ export default function CctvRequests({profile}) {
     }catch(e){setError(errMessage(e))}
     finally{setBusy('')}
   }
+  const downloadPickedZip = async () => {
+    if(!pickedDownloads.length||busy)return
+    setBusy('selected-zip');setError('');setMessage('')
+    try{
+      const zip=new JSZip(),names=new Set()
+      for(const f of pickedDownloads){
+        const {data,error}=await supabase.storage.from(BUCKET).download(f.storage_path)
+        if(error)throw error
+        let name=safeName(f.file_name)||'file',candidate=name,n=2
+        while(names.has(candidate.toLowerCase())){
+          const dot=name.lastIndexOf('.');candidate=dot>0?`${name.slice(0,dot)}_${n++}${name.slice(dot)}`:`${name}_${n++}`
+        }
+        names.add(candidate.toLowerCase());zip.file(candidate,data)
+      }
+      saveBlob(await zip.generateAsync({type:'blob',compression:'STORE'}),`${safeName(caseLabel(active))}_หลักฐาน.zip`)
+      setMessage(`ดาวน์โหลด ZIP หลักฐาน ${pickedDownloads.length} ไฟล์สำเร็จ`)
+    }catch(e){setError(errMessage(e))}finally{setBusy('')}
+  }
   const visibleCases=useMemo(()=>cases.filter(c=>
     [caseLabel(c),c.camera_ip,c.operator_name,c.event_description].some(v=>
       String(v||'').toLowerCase().includes(search.toLowerCase()))
@@ -711,7 +836,7 @@ export default function CctvRequests({profile}) {
     (zipStatus==='all' || c.status===zipStatus) &&
     (!zipFrom || c.report_date>=zipFrom) && (!zipTo || c.report_date<=zipTo)
   ),[cases,zipStatus,zipFrom,zipTo])
-  const fileBytes=caseFiles.reduce((n,f)=>n+Number(f.file_size_bytes),0)
+  const fileBytes=revisionFiles.reduce((n,f)=>n+Number(f.file_size_bytes),0)
   const evidenceImages = caseFiles.filter(f => f.file_type === 'image' || f.file_type === 'lpr_report')
   const evidenceIndex = evidenceImages.findIndex(f => f.id === evidenceViewerId)
   const evidenceSelected = evidenceIndex >= 0 ? evidenceImages[evidenceIndex] : null
@@ -725,6 +850,14 @@ export default function CctvRequests({profile}) {
   const caseOfficers=officers.filter(o=>Number(o.center_id)===Number(form.center_id))
   const caseMembers=operatorMembers.filter(m=>Number(m.center_id)===Number(form.center_id))
   const selectedOfficerNames=caseOfficers.filter(o=>officerIds.includes(o.id))
+
+  const renderSaveActions = () => isRevision ? <>
+    <button type="button" className="cr-btn cr-save-revision" disabled={Boolean(busy)} onClick={()=>saveCase()}><Save size={16}/> บันทึกการแก้ไข</button>
+    <button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={cancelRevision}>ยกเลิกการแก้ไข</button>
+  </> : !readOnly && active?.status==='draft' ? <>
+    <button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={()=>saveCase()}><Save size={16}/> บันทึกแบบร่าง</button>
+    <button type="button" className="cr-btn cr-primary" disabled={!saved||Boolean(busy)} onClick={submit}><Send size={16}/> ส่งเคส</button>
+  </> : null
 
   if(!canBrowse)return <div className="cr-wrap"><div className="cr-error">บัญชีนี้ไม่ได้รับสิทธิ์จัดการ CCTV REQUESTS</div></div>
 
@@ -750,7 +883,9 @@ export default function CctvRequests({profile}) {
             className="cr-btn"
             disabled={Boolean(busy)}
             onClick={() => {
+              if(isRevision&&!window.confirm('กลับรายการโดยไม่บันทึกการแก้ไข?'))return
               ++caseSeq.current
+              resetRevision()
               setActive(null)
               setMessage('')
               setError('')
@@ -808,11 +943,12 @@ export default function CctvRequests({profile}) {
           <td><span className={`cr-status cr-${c.status}`}>{c.status==='submitted'?'ส่งแล้ว':c.status==='draft'?'แบบร่าง':'ยกเลิก'}</span></td>
           <td>
             <div className="cr-case-row-actions">
+              {['draft','submitted'].includes(c.status)&&<button type="button" className="cr-btn cr-line-button" disabled={Boolean(busy)} onClick={()=>setLineCaseId(c.id)}><Share2 size={15}/> แชร์ LINE</button>}
               {canEdit && c.status === 'draft' ? <>
                 <button type="button" className="cr-btn"
                   disabled={Boolean(busy)} onClick={()=>openCase(c)}
                   title="เปิดเคสแบบร่างเพื่อแก้ไข">
-                  <Pencil size={15}/> แก้ไข
+                  เปิดเคส
                 </button>
                 <button type="button" className="cr-btn cr-case-danger"
                   disabled={Boolean(busy)} onClick={()=>removeDraftCase(c)}
@@ -848,10 +984,14 @@ export default function CctvRequests({profile}) {
           </Field>
         </div>
 
-        <div className="cr-actions"><button className="cr-btn" disabled={!saved||Boolean(busy)} onClick={()=>downloadZip([active])}><Download size={16}/> ZIP รายเคส</button>
-          {!readOnly && <><button className="cr-btn" disabled={Boolean(busy)} onClick={saveCase}><Save size={16}/> บันทึกแบบร่าง</button>
-          <button className="cr-btn cr-primary" disabled={!saved||Boolean(busy)} onClick={submit}><Send size={16}/> ส่งเคส</button></>}
+        <div className="cr-actions">
+          <button type="button" className="cr-btn" disabled={!saved||Boolean(busy)||isRevision} onClick={()=>downloadZip([active])}><Download size={16}/> ZIP รายเคส</button>
+          {saved&&!isRevision&&['draft','submitted'].includes(active.status)&&<button type="button" className="cr-btn cr-line-button" disabled={Boolean(busy)} title="แชร์ข้อมูลล่าสุดที่บันทึกแล้ว" onClick={()=>setLineCaseId(active.id)}><Share2 size={16}/> แชร์ LINE</button>}
+          {saved&&canEdit&&active.status==='submitted'&&!isRevision&&<button type="button" className="cr-btn cr-edit-revision" disabled={Boolean(busy)} onClick={()=>openCase(active,true)}><Pencil size={16}/> แก้ไขข้อมูล</button>}
+          {renderSaveActions()}
         </div>
+        {isRevision&&<div className="cr-revision-note">กำลังแก้ไขเคสที่ส่งแล้ว · ข้อมูลและการเพิ่ม/ลบหลักฐานจะบันทึกเมื่อกดบันทึกการแก้ไข</div>}
+        {active.cr_last_edited_at&&<small className="cr-muted">แก้ไขล่าสุด {new Date(active.cr_last_edited_at).toLocaleString('th-TH',{timeZone:'Asia/Bangkok'})}</small>}
       </div>
       <div className="cr-panel"><h3>1. ข้อมูลเหตุการณ์</h3><div className="cr-grid">
         <Field label="ศูนย์"><select value={form.center_id} disabled>{Object.entries(CENTER_NAMES).map(([id,n])=><option key={id} value={id}>{n}</option>)}</select></Field>
@@ -1023,7 +1163,7 @@ export default function CctvRequests({profile}) {
         )}
 
 
-        {busy==='upload'&&<p className="cr-muted">กำลังอัปโหลด {progress}%</p>}
+        {(busy==='upload'||(isRevision&&busy==='save'&&pendingAdds.length>0))&&<p className="cr-muted">กำลังอัปโหลด {progress}%</p>}
 
         {error && (
           <div className="cr-error" role="alert">
@@ -1032,7 +1172,12 @@ export default function CctvRequests({profile}) {
           </div>
         )}
 
-        <div className="cr-files">{[...caseFiles]
+        {persistedVisibleFiles.length>0&&<div className="cr-file-selection">
+          <label><input type="checkbox" checked={pickedDownloads.length===persistedVisibleFiles.length} onChange={e=>setDownloadIds(e.target.checked?persistedVisibleFiles.map(f=>f.id):[])}/> เลือกทั้งหมด</label>
+          <span>เลือก {pickedDownloads.length}/{persistedVisibleFiles.length} ไฟล์ · {readableSize(pickedBytes)}</span>
+          <button type="button" className="cr-btn cr-save-revision" disabled={Boolean(busy)||!pickedDownloads.length} onClick={downloadPickedZip}><FileArchive size={16}/> ดาวน์โหลด ZIP ({pickedDownloads.length})</button>
+        </div>}
+        <div className="cr-files">{[...persistedVisibleFiles]
           .sort((a, b) => {
             const order = {
               image: 0,
@@ -1044,7 +1189,8 @@ export default function CctvRequests({profile}) {
             return (order[a.file_type] ?? 9) - (order[b.file_type] ?? 9)
           })
           .map(f =>
-        <div className="cr-file" key={f.id}>{(f.file_type === 'image' || f.file_type === 'lpr_report') ? (
+        <div className={`cr-file ${downloadIds.includes(f.id)?'cr-file-picked':''}`} key={f.id}>
+          <input className="cr-file-check" type="checkbox" aria-label={`เลือก ${f.file_name} สำหรับ ZIP`} checked={downloadIds.includes(f.id)} onChange={e=>setDownloadIds(old=>e.target.checked?[...new Set([...old,f.id])]:old.filter(id=>id!==f.id))}/>{(f.file_type === 'image' || f.file_type === 'lpr_report') ? (
           <button type="button" className="cr-evidence-thumb"
             onClick={() => { setEvidenceViewerId(f.id); setEvidenceZoom(false) }}
             title="คลิกดูภาพขนาดใหญ่" aria-label={`ดูภาพ ${f.file_name}`}>
@@ -1057,11 +1203,17 @@ export default function CctvRequests({profile}) {
           <button className="cr-btn" disabled={Boolean(busy)} onClick={()=>downloadFile(f)} title="ดาวน์โหลด"><Download size={16}/></button>
           {!readOnly&&<button className="cr-btn" disabled={Boolean(busy)} onClick={()=>removeFile(f)} title="ลบ"><Trash2 size={16}/></button>}
         </div>)}</div>
+        {isRevision&&pendingDeletes.length>0&&<p className="cr-revision-note">รอลบ {pendingDeletes.length} ไฟล์ · ยกเลิกการแก้ไขเพื่อคืนรายการเดิม</p>}
+        {isRevision&&pendingAdds.length>0&&<div className="cr-files"><b>ไฟล์ใหม่รอบันทึก ({pendingAdds.length})</b>{pendingAdds.map(f=><div className="cr-file" key={f.id}>
+          {pendingThumbs[f.id]?<img className="cr-staged-thumb" src={pendingThumbs[f.id]} alt=""/>:f.file_type==='video'?<Video/>:<FileText/>}
+          <div><b>{f.file_name}</b><small>{readableSize(f.file_size_bytes)} · ยังไม่ได้อัปโหลด</small></div>
+          <button type="button" className="cr-btn" onClick={()=>stageRevisionDelete(f)} title="นำออกจากรายการรอบันทึก"><Trash2 size={16}/></button>
+        </div>)}</div>}
       </div>
             {Number(form.event_type_code) === 4 && lpaSubtype === 'LPR' && (
         <CctvLprMonthlyReport
           supabase={supabase} bucket={BUCKET}
-          active={active} caseFiles={caseFiles} evidenceThumbs={evidenceThumbs}
+          active={active} caseFiles={revisionFiles} evidenceThumbs={{...evidenceThumbs,...pendingThumbs}}
           selections={lprSelections} setSelections={setLprSelections}
           reportRef={lprReportRef} onGenerate={lprImage}
           canGenerate={canGenerateLpr} readOnly={readOnly}
@@ -1104,7 +1256,8 @@ export default function CctvRequests({profile}) {
         </div>
       )}
 
-      <div className="cr-bottom-actions">{!readOnly&&<><button className="cr-btn" disabled={Boolean(busy)} onClick={saveCase}><Save size={16}/> บันทึกแบบร่าง</button><button className="cr-btn cr-primary" disabled={!saved||Boolean(busy)} onClick={submit}><CheckCircle2 size={16}/> ส่งเคส</button></>}</div>
+      <div className="cr-bottom-actions">{renderSaveActions()}</div>
     </fieldset>}
+    {lineCaseId&&<CctvRequestLineShare key={lineCaseId} caseId={lineCaseId} centerNames={CENTER_NAMES} onClose={()=>setLineCaseId(null)}/>}
   </div>
 }
