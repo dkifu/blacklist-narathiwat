@@ -31,6 +31,69 @@ const readAll = async (table, query, pageSize = 500) => {
   }
   return all
 }
+// SCT_SECTION_FETCH_BATCHES_V1
+// Keep full content and fail closed: never omit a failed source or invent totals.
+const SCT_SECTION_TRANSIENT_ERROR = /failed to fetch|fetch failed|network\s*error|network request failed|load failed|timeout|timed out|connection reset|connection terminated|gateway|service unavailable|statement timeout|canceling statement|\b(?:429|502|503|504)\b/i
+const waitSectionRetry = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+async function readSectionBatch(reportIds, sectionNos) {
+  if (!reportIds.length || !sectionNos.length) return []
+  const read = () => readAll('monthly_report_sections', q => q
+    .in('report_id', reportIds).in('section_no', sectionNos)
+    .order('report_id').order('section_no'))
+  let failure
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await read()
+    } catch (err) {
+      failure = err
+      if (!SCT_SECTION_TRANSIENT_ERROR.test(String(err?.message || err))) break
+      // A large response may fail repeatedly. Split it rather than retrying it twice.
+      if (reportIds.length > 1 || sectionNos.length > 1) break
+      if (attempt === 0) await waitSectionRetry(500)
+    }
+  }
+  const message = String(failure?.message || failure)
+  if (SCT_SECTION_TRANSIENT_ERROR.test(message)) {
+    if (reportIds.length > 1) {
+      const mid = Math.ceil(reportIds.length / 2)
+      const left = await readSectionBatch(reportIds.slice(0, mid), sectionNos)
+      const right = await readSectionBatch(reportIds.slice(mid), sectionNos)
+      return [...left, ...right]
+    }
+    if (sectionNos.length > 1) {
+      const mid = Math.ceil(sectionNos.length / 2)
+      const left = await readSectionBatch(reportIds, sectionNos.slice(0, mid))
+      const right = await readSectionBatch(reportIds, sectionNos.slice(mid))
+      return [...left, ...right]
+    }
+  }
+  throw new Error(`${message} [report_id=${reportIds.join(',')}; section_no=${sectionNos.join(',')}]`)
+}
+
+async function readCurrentSectionRows(reportIds, sectionNums) {
+  const rows = []
+  // Separate image-heavy sections (07, 11) from the ordinary report sections.
+  // Only one monthly_report_sections request is active at a time here.
+  const light = sectionNums.filter(no => no !== 7 && no !== 11)
+  const heavy = sectionNums.filter(no => no === 7 || no === 11)
+  for (const id of reportIds) {
+    rows.push(...await readSectionBatch([id], light))
+    for (const no of heavy) rows.push(...await readSectionBatch([id], [no]))
+  }
+  return rows
+}
+
+async function readYearSectionRows(reportIds) {
+  const rows = []
+  // Annual stats still read every saved 10/12 row; cap IDs per request.
+  const batchSize = 6
+  for (let i = 0; i < reportIds.length; i += batchSize) {
+    rows.push(...await readSectionBatch(reportIds.slice(i, i + batchSize), [10, 12]))
+  }
+  return rows
+}
+
 const saved = (rows, reportId, sectionNo) =>
   rows.find(row => toId(row.report_id) === toId(reportId) &&
     Number(row.section_no) === sectionNo)?.content || null
@@ -57,7 +120,7 @@ export async function loadSctMergedData(entries, month, year) {
   // One shared source for preview and PDF. Source-center report IDs are never written.
   const [sectionRows, annualRows, case09Rows, yearReports, dailyStats, monthlyStats] =
     await Promise.all([
-      readAll('monthly_report_sections', q => q.in('report_id', reportIds).in('section_no', sectionNums).order('report_id').order('section_no')),
+      readCurrentSectionRows(reportIds, sectionNums),
       readAll('monthly_report_annual_sections', q => q.in('center_id', centerIds).eq('report_year', Number(year)).eq('section_no', 4).order('center_id')),
       readAll('monthly_report_section09_months', q => q.in('center_id', centerIds).eq('report_year', Number(year)).eq('report_month', Number(month)).order('center_id')),
       readAll('monthly_reports', q => q.in('center_id', centerIds).eq('report_year', Number(year)).order('center_id').order('report_month')),
@@ -67,7 +130,7 @@ export async function loadSctMergedData(entries, month, year) {
   const yearReportsById = new Map(yearReports.map(row => [toId(row.id), row]))
   const yearReportIds = yearReports.map(row => row.id)
   const yearSections = yearReportIds.length
-    ? await readAll('monthly_report_sections', q => q.in('report_id', yearReportIds).in('section_no', [10, 12]).order('report_id').order('section_no'))
+    ? await readYearSectionRows(yearReportIds)
     : []
   const result = { sections: {}, centerCount: active.length, expectedCount: 6 }
   const contents = number => active.map(e => ({
