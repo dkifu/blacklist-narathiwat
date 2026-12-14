@@ -298,6 +298,11 @@ const COMPANY_PDF_SECTIONS =
   REPORT_SECTIONS.map(section => section.id)
 const POLICE_PDF_SECTIONS =
   COMPANY_PDF_SECTIONS.filter(id => id !== 6)
+// SCT_MONTHLY_PDF_PRESETS_V1 — only consolidated center reports.
+const SCT_COMPANY_PDF_SECTIONS =
+  COMPANY_PDF_SECTIONS.filter(id => ![2, 7, 8, 9, 11].includes(id))
+const SCT_POLICE_PDF_SECTIONS =
+  SCT_COMPANY_PDF_SECTIONS.filter(id => id !== 6)
 const IMPLEMENTED_PDF_SECTIONS =
   new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
 // ==========================================
@@ -867,10 +872,7 @@ function MonthlyReport({ profile }) {
   // ========================================
   const openPdfSelectionDialog = () => {
     if (!currentReport || exportingPdf) return
-    setPdfPreset('company')
-    setPdfSelectedSections([
-      ...COMPANY_PDF_SECTIONS,
-    ])
+    applyPdfPreset('company')
     setReportMessage('')
     setReportMessageType('')
     setPdfDialogOpen(true)
@@ -879,8 +881,8 @@ function MonthlyReport({ profile }) {
     setPdfPreset(preset)
     setPdfSelectedSections(
       preset === 'police'
-        ? [...POLICE_PDF_SECTIONS]
-        : [...COMPANY_PDF_SECTIONS]
+        ? [...(isSctMode ? SCT_POLICE_PDF_SECTIONS : POLICE_PDF_SECTIONS)]
+        : [...(isSctMode ? SCT_COMPANY_PDF_SECTIONS : COMPANY_PDF_SECTIONS)]
     )
   }
   const togglePdfSection = (id, checked) => {
@@ -1287,7 +1289,9 @@ function MonthlyReport({ profile }) {
                 >
                   <strong>สำหรับส่งบริษัท</strong>
                   <small>
-                    เลือกครบทุกหัวข้อ 01–12
+                    {isSctMode
+                      ? 'ยกเว้นหัวข้อ 02, 07, 08, 09, 11'
+                      : 'เลือกครบทุกหัวข้อ 01–12'}
                   </small>
                 </button>
                 <button
@@ -1304,7 +1308,9 @@ function MonthlyReport({ profile }) {
                 >
                   <strong>สำหรับส่งตำรวจ</strong>
                   <small>
-                    เลือกทุกหัวข้อ ยกเว้น 06
+                    {isSctMode
+                      ? 'ยกเว้นหัวข้อ 02, 06, 07, 08, 09, 11'
+                      : 'เลือกทุกหัวข้อ ยกเว้น 06'}
                   </small>
                 </button>
               </div>

@@ -1655,11 +1655,10 @@ if (!importFields) throw new Error('หัวคอลัมน์ไม่ต�
         )
       )
 
+      // SECTION10_TIMELINE_ARROW_OVERLAY_V9
+      const timelineArrowOverlays = []
       if (isTimelineCapture) {
-        // Measure the actual browser-rendered geometry at native paper size.
-        // Bake transforms into pixel coordinates before html2canvas sees them.
-        // Work only on the detached export copy, never on the live preview.
-        const svgNS = 'http://www.w3.org/2000/svg'
+        const hostRect = host.getBoundingClientRect()
         for (const track of clone.querySelectorAll('.s10-adaptive-track')) {
           const trackRect = track.getBoundingClientRect()
           const items = [...track.querySelectorAll('.s10-adaptive-event, .s10-adaptive-arrow')]
@@ -1674,23 +1673,20 @@ if (!importFields) throw new Error('หัวคอลัมน์ไม่ต�
               if (!match) throw new Error('Timeline export: unknown arrow rotation')
               const angle = Number(match[1])
               if (angle % 90 !== 0) throw new Error('Timeline export: unsupported arrow rotation')
-              const vb = node.viewBox.baseVal
-              const {x, y, width, height} = vb
-              if (!(width > 0 && height > 0)) throw new Error('Timeline export: invalid SVG viewBox')
-              const cx = x + width / 2, cy = y + height / 2
+              const color = node.querySelector('rect')?.getAttribute('fill')
+              if (!color) throw new Error('Timeline export: arrow color missing')
               const vertical = Math.abs(angle % 180) === 90
-              const w = vertical ? height : width
-              const h = vertical ? width : height
-              // SVG-internal rotation preserves arrows without CSS transforms.
-              if (angle !== 0) {
-                const group = document.createElementNS(svgNS, 'g')
-                group.setAttribute('transform', `rotate(${angle} ${cx} ${cy})`)
-                while (node.firstChild) group.appendChild(node.firstChild)
-                node.appendChild(group)
-              }
-              node.setAttribute('viewBox', `${cx - w / 2} ${cy - h / 2} ${w} ${h}`)
-              node.setAttribute('width', String(rect.width))
-              node.setAttribute('height', String(rect.height))
+              timelineArrowOverlays.push({
+                x: rect.left - hostRect.left + rect.width / 2,
+                y: rect.top - hostRect.top + rect.height / 2,
+                width: vertical ? rect.height : rect.width,
+                height: vertical ? rect.width : rect.height,
+                angle, color,
+              })
+              // SVG arrows are painted directly on the final canvas instead.
+              // Remove only the export copy to avoid duplicate arrows.
+              node.remove()
+              continue
             }
             Object.assign(node.style, {
               left: `${rect.left - trackRect.left}px`,
@@ -1711,6 +1707,61 @@ if (!importFields) throw new Error('หัวคอลัมน์ไม่ต�
         height: PAPER_H * previewScale,
         scale: 2 / previewScale,
       })
+
+      // Paint the exact TimelineCapsule vector shapes at the browser-measured
+      // positions, bypassing html2canvas's SVG rendering entirely.
+      if (isTimelineCapture && timelineArrowOverlays.length) {
+        const ctx = canvas.getContext('2d')
+        if (!ctx) throw new Error('Timeline export: canvas context unavailable')
+        for (const arrow of timelineArrowOverlays) {
+          ctx.save()
+          try {
+            ctx.setTransform(canvas.width / PAPER_W, 0, 0, canvas.height / PAPER_H, 0, 0)
+            ctx.globalCompositeOperation = 'source-over'
+            ctx.globalAlpha = 1
+            ctx.translate(arrow.x, arrow.y)
+            ctx.rotate(arrow.angle * Math.PI / 180)
+            const fit = Math.min(arrow.width / 36, arrow.height / 24)
+            ctx.scale(fit, fit)
+            ctx.translate(-18, -12)
+            ctx.fillStyle = arrow.color
+            ctx.globalAlpha = .15
+            ctx.beginPath()
+            ctx.moveTo(11, 1)
+            ctx.lineTo(25, 1)
+            ctx.arcTo(36, 1, 36, 12, 11)
+            ctx.arcTo(36, 23, 25, 23, 11)
+            ctx.lineTo(11, 23)
+            ctx.arcTo(0, 23, 0, 12, 11)
+            ctx.arcTo(0, 1, 11, 1, 11)
+            ctx.closePath()
+            ctx.fill()
+            ctx.globalAlpha = 1
+            ctx.strokeStyle = arrow.color
+            ctx.lineWidth = 2
+            ctx.lineCap = 'round'
+            ctx.beginPath()
+            ctx.moveTo(6, 12)
+            ctx.lineTo(24, 12)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.arc(25, 12, 9, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.strokeStyle = '#fff'
+            ctx.lineWidth = 1.8
+            ctx.lineJoin = 'round'
+            ctx.beginPath()
+            ctx.moveTo(20, 12)
+            ctx.lineTo(29, 12)
+            ctx.moveTo(25, 8)
+            ctx.lineTo(29, 12)
+            ctx.lineTo(25, 16)
+            ctx.stroke()
+          } finally {
+            ctx.restore()
+          }
+        }
+      }
 
       return canvas.toDataURL('image/png')
     } finally {
