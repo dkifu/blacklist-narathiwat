@@ -1613,7 +1613,11 @@ if (!importFields) throw new Error('หัวคอลัมน์ไม่ต�
 
       // ใช้ scale เดียวกับพรีวิว เพื่อให้ภาพที่ export ออกมา
       // มีสัดส่วน/ระยะ/ขนาด เท่ากับที่เห็นบนหน้าจอ
-      const previewScale = Math.max(scale || 1, 0.16)
+      // SECTION10_TIMELINE_CAPTURE_FIX_V8
+      // Timeline has absolute cards and rotated SVG arrows. Capture its original
+      // paper size, not the responsive preview; leave all other pages unchanged.
+      const isTimelineCapture = !!source.querySelector('.s10-adaptive-paper')
+      const previewScale = isTimelineCapture ? 1 : Math.max(scale || 1, 0.16)
 
       host = document.createElement('div')
       host.style.position = 'fixed'
@@ -1630,7 +1634,7 @@ if (!importFields) throw new Error('หัวคอลัมน์ไม่ต�
       scaledWrap.style.width = `${PAPER_W}px`
       scaledWrap.style.height = `${PAPER_H}px`
       scaledWrap.style.transformOrigin = 'top left'
-      scaledWrap.style.transform = `scale(${previewScale})`
+      scaledWrap.style.transform = isTimelineCapture ? 'none' : `scale(${previewScale})`
 
       const clone = source.cloneNode(true)
       clone.style.opacity = '1'
@@ -1650,6 +1654,54 @@ if (!importFields) throw new Error('หัวคอลัมน์ไม่ต�
           requestAnimationFrame(resolve)
         )
       )
+
+      if (isTimelineCapture) {
+        // Measure the actual browser-rendered geometry at native paper size.
+        // Bake transforms into pixel coordinates before html2canvas sees them.
+        // Work only on the detached export copy, never on the live preview.
+        const svgNS = 'http://www.w3.org/2000/svg'
+        for (const track of clone.querySelectorAll('.s10-adaptive-track')) {
+          const trackRect = track.getBoundingClientRect()
+          const items = [...track.querySelectorAll('.s10-adaptive-event, .s10-adaptive-arrow')]
+            .map(node => ({node, rect: node.getBoundingClientRect()}))
+
+          for (const {node, rect} of items) {
+            if (!(rect.width > 0 && rect.height > 0)) {
+              throw new Error('Timeline export: invalid card/arrow dimensions')
+            }
+            if (node.classList.contains('s10-adaptive-arrow')) {
+              const match = node.style.transform.match(/rotate\(\s*(-?\d+(?:\.\d+)?)deg\s*\)/)
+              if (!match) throw new Error('Timeline export: unknown arrow rotation')
+              const angle = Number(match[1])
+              if (angle % 90 !== 0) throw new Error('Timeline export: unsupported arrow rotation')
+              const vb = node.viewBox.baseVal
+              const {x, y, width, height} = vb
+              if (!(width > 0 && height > 0)) throw new Error('Timeline export: invalid SVG viewBox')
+              const cx = x + width / 2, cy = y + height / 2
+              const vertical = Math.abs(angle % 180) === 90
+              const w = vertical ? height : width
+              const h = vertical ? width : height
+              // SVG-internal rotation preserves arrows without CSS transforms.
+              if (angle !== 0) {
+                const group = document.createElementNS(svgNS, 'g')
+                group.setAttribute('transform', `rotate(${angle} ${cx} ${cy})`)
+                while (node.firstChild) group.appendChild(node.firstChild)
+                node.appendChild(group)
+              }
+              node.setAttribute('viewBox', `${cx - w / 2} ${cy - h / 2} ${w} ${h}`)
+              node.setAttribute('width', String(rect.width))
+              node.setAttribute('height', String(rect.height))
+            }
+            Object.assign(node.style, {
+              left: `${rect.left - trackRect.left}px`,
+              top: `${rect.top - trackRect.top}px`,
+              width: `${rect.width}px`,
+              height: `${rect.height}px`,
+              transform: 'none',
+            })
+          }
+        }
+      }
 
       const canvas = await html2canvas(host, {
         backgroundColor: '#ffffff',
