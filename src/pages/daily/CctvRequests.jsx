@@ -1,3 +1,5 @@
+// CCTV_REQUESTS_CASE_DELETE_V3
+// CCTV_REQUESTS_PDF_WARNING_V1
 // CCTV_LPR_SAVE_COPY_IMAGE_V1
 // CCTV_LPR_PREVIEW_POLISH_V1
 // CCTV_LPR_INTERACTIVE_PREVIEW_V1
@@ -171,10 +173,14 @@ export default function CctvRequests({profile}) {
   const central = role === 'center' && Number(profile?.center_id) === 10
   const canEdit = manager || (['center','operator'].includes(role) && [1,2,4,7,8,9].includes(Number(profile?.center_id)))
   const canBrowse = canEdit || central
+  const canDeleteAny = profile?.active!==false && (role==='admin'||(['center','operator'].includes(role)&&[1,2,4,7,8,9].includes(Number(profile?.center_id))))
   const canChooseCenter = manager || central
   const [center,setCenter] = useState(central ? 0 : manager ? 1 : Number(profile?.center_id))
   const [month,setMonth] = useState(todayTH().slice(0,7))
   const [cases,setCases] = useState([])
+  const [cleanupPending,setCleanupPending] = useState([])
+  const [cleanupReadError,setCleanupReadError] = useState('')
+  const [pdfCheck,setPdfCheck] = useState({ids:null,error:''})
   const [officers,setOfficers] = useState([])
   const [operatorMembers,setOperatorMembers] = useState([])
   const [active,setActive] = useState(null)
@@ -247,6 +253,8 @@ export default function CctvRequests({profile}) {
     if (!canBrowse || !month || !current()) return
     setListLoading(true); setLoadedScope(null); setError('')
     setCases([]); setOfficers([]); setOperatorMembers([])
+    setCleanupPending([]);setCleanupReadError('')
+    setPdfCheck({ids:null,error:''})
     try {
       const [caseRows,officerRows,memberRows] = await Promise.all([
         readAllPages(() => (canChooseCenter && center === 0
@@ -267,6 +275,33 @@ export default function CctvRequests({profile}) {
         }, current),
       ])
       if (!current()) return
+      // Query only registered PDF metadata in the current authorized case list.
+      // A failed read is unknown, never a false missing-PDF warning.
+      try {
+        const ids = new Set()
+        const caseIds = (caseRows || []).map(c=>c.id).filter(Boolean)
+        for (let i=0; i<caseIds.length; i+=100) {
+          const batch = caseIds.slice(i,i+100)
+          const rows = await readAllPages(() => supabase.from('cctv_request_files')
+            .select('id,case_id').in('case_id',batch).eq('file_type','pdf')
+            .order('id',{ascending:true}), current)
+          if (!current() || rows===null) return
+          for (const row of rows) ids.add(row.case_id)
+        }
+        if (!current()) return
+        setPdfCheck({ids,error:''})
+      } catch (e) {
+        if (!current()) return
+        setPdfCheck({ids:null,error:errMessage(e)})
+      }
+      if(canDeleteAny){
+        try{
+          const {data,error}=await supabase.rpc('cr_deleted_case_pending',{p_case_id:null})
+          if(error)throw error
+          if(!current())return
+          setCleanupPending(Array.isArray(data)?data:[])
+        }catch(e){if(!current())return;setCleanupReadError(errMessage(e))}
+      }
       setCases(caseRows || [])
       setOfficers(officerRows || [])
       setOperatorMembers(memberRows || [])
@@ -392,67 +427,59 @@ export default function CctvRequests({profile}) {
       if(seq === caseSeq.current){setActive(null);setCaseFiles([]);setError(errMessage(e))}
     } finally {if(seq === caseSeq.current)setBusy('')}
   }
-  // CCTV_REQUESTS_HARD_DELETE_V2: permanent deletion for authorized drafts only.
-  const removeDraftCase = async c => {
-    if (!canEdit || !c?.id || c.status !== 'draft' || busy) return
-    if (!window.confirm(
-      `ลบเคสแบบร่าง ${caseLabel(c)} พร้อมไฟล์หลักฐานทั้งหมดอย่างถาวร?\n` +
-      'การลบนี้ย้อนกลับไม่ได้ และจะลบประวัติที่ผูกกับเคสนี้ด้วย'
-    )) return
-
-    setBusy('case-remove')
-    setError('')
-    setMessage('')
-    let storageDeletionStarted = false
-    try {
-      // Fail before touching evidence if SQL migration or user permission is missing.
-      const { data:canDelete, error:checkError } = await supabase.rpc(
-        'cctv_request_check_delete_draft', { p_case_id:c.id }
-      )
-      if (checkError) throw checkError
-      if (canDelete !== true) throw new Error('ไม่มีสิทธิ์ลบเคสแบบร่างนี้')
-
-      // Find every Storage object under this case, including unregistered uploads.
-      // The current storage layout is <case UUID>/<file UUID>.<extension>.
-      const paths = []
-      let offset = 0
-      while (true) {
-        const { data:entries, error:listError } = await supabase.storage
-          .from(BUCKET).list(c.id, { limit:1000, offset })
-        if (listError) throw listError
-        const batch = entries || []
-        for (const item of batch) {
-          if (item.name && item.id !== null) paths.push(`${c.id}/${item.name}`)
-        }
-        if (batch.length < 1000) break
-        offset += batch.length
+  // CCTV_REQUESTS_CASE_DELETE_V3: delete DB first, then clean exact authorized paths.
+  const cleanupDeletedCase = async caseId => {
+    const {data:paths,error:listError}=await supabase.rpc('cr_deleted_case_pending',{p_case_id:caseId})
+    if(listError)throw listError
+    const errors=[]
+    for(const bucket of ['cctv-request-assets','cctv-request-line-previews']){
+      const names=(paths||[]).filter(p=>p.bucket===bucket).map(p=>p.path)
+      for(let i=0;i<names.length;i+=100){
+        try{
+          const {error}=await supabase.storage.from(bucket).remove(names.slice(i,i+100))
+          if(error)errors.push(errMessage(error))
+        }catch(e){errors.push(errMessage(e))}
       }
-
-      for (let i=0; i<paths.length; i+=100) {
-        const { error:storageError } = await supabase.storage
-          .from(BUCKET).remove(paths.slice(i,i+100))
-        if (storageError) throw storageError
-        storageDeletionStarted = true
-      }
-
-      const { data:remaining, error:verifyError } = await supabase.storage
-        .from(BUCKET).list(c.id, { limit:1 })
-      if (verifyError) throw verifyError
-      if (remaining?.length) throw new Error('ยังมีวัตถุใน Storage ของเคสนี้ กรุณาตรวจสอบก่อนลบเคส')
-
-      const { error:deleteError } = await supabase.rpc(
-        'cctv_request_delete_draft', { p_case_id:c.id }
-      )
-      if (deleteError) throw deleteError
-      await reload()
-      setMessage(`ลบเคส ${caseLabel(c)} พร้อมหลักฐานทั้งหมดอย่างถาวรแล้ว`)
-    } catch (e) {
-      setError(storageDeletionStarted
-        ? `การลบยังไม่สมบูรณ์ (ไฟล์บางส่วนอาจถูกลบแล้ว): ${errMessage(e)} กรุณาตรวจสอบก่อนลองใหม่`
-        : errMessage(e))
-    } finally {
-      setBusy('')
     }
+    const {data:remaining,error:verifyError}=await supabase.rpc('cr_deleted_case_cleanup_confirm',{p_case_id:caseId})
+    if(verifyError)throw verifyError
+    if(Number(remaining)!==0)throw new Error(`ยังมีไฟล์ค้าง ${remaining} ไฟล์${errors.length?' · '+errors[0]:''}`)
+  }
+  const removeCase = async c => {
+    if(!canDeleteAny||!c?.id||busy||(!manager&&Number(c.center_id)!==Number(profile?.center_id)))return
+    if(!window.confirm(`ยืนยันลบใบคำร้อง ${caseLabel(c)} (${CENTER_NAMES[c.center_id]||c.center_id}) พร้อมหลักฐานและภาพแชร์ LINE?\nการลบย้อนกลับไม่ได้ · เก็บประวัติการลบไว้ในระบบ`))return
+    setBusy('case-remove');setError('');setMessage('')
+    let deleted=false
+    try{
+      const {data,error}=await supabase.rpc('cr_delete_case',{p_case_id:c.id,p_expected_revision:c.cr_edit_revision??0,p_expected_status:c.status})
+      if(error)throw error
+      if(data!==c.id)throw new Error('ไม่สามารถยืนยันผลการลบจากฐานข้อมูล')
+      deleted=true
+      setCases(old=>old.filter(x=>x.id!==c.id))
+      await cleanupDeletedCase(c.id)
+      await reload()
+      setMessage(`ลบใบคำร้อง ${caseLabel(c)} และหลักฐานเรียบร้อยแล้ว`)
+    }catch(e){
+      if(deleted){
+        await reload()
+        setError(`ลบใบคำร้องแล้ว แต่ยังล้างไฟล์ไม่ครบ: ${errMessage(e)} · ใช้ปุ่มล้างไฟล์ค้างเพื่อลองใหม่`)
+      }else{
+        await reload()
+        setError(`ไม่สามารถยืนยันการลบใบคำร้อง: ${errMessage(e)} · ตรวจสอบรายการก่อนลองใหม่`)
+      }
+    }finally{setBusy('')}
+  }
+  const retryDeletedCleanup = async () => {
+    if(!canDeleteAny||busy||!cleanupPending.length)return
+    if(!window.confirm(`ลองล้างไฟล์ค้างของใบคำร้องที่ลบแล้ว ${cleanupPending.length} รายการ?`))return
+    setBusy('case-cleanup');setError('');setMessage('')
+    const failures=[]
+    try{
+      for(const id of cleanupPending){try{await cleanupDeletedCase(id)}catch(e){failures.push(errMessage(e))}}
+      await reload()
+      if(failures.length)setError(`ยังล้างไฟล์ไม่ครบ ${failures.length} ใบคำร้อง: ${failures[0]}`)
+      else setMessage('ล้างไฟล์ค้างเรียบร้อยแล้ว')
+    }finally{setBusy('')}
   }
 
   const newCase = () => {if(!canEdit || busy || !listReady)return; resetRevision(); if(!Object.prototype.hasOwnProperty.call(CENTER_NAMES,center)){setError('กรุณาเลือกศูนย์ก่อนสร้างเคสใหม่');return} ++caseSeq.current; setActive({status:'draft'});setForm(blankForm(center));setCaseFiles([]);setOfficerIds([]);setCamera(null);setError('');setMessage('');setSelectedImage(null);setLpaSubtype('');setPlateLetters('');setPlateNumber('');setPlateProvince('');setLprSelections(newLprSelections());setLprSavedSelections(newLprSelections())}
@@ -1042,30 +1069,20 @@ export default function CctvRequests({profile}) {
         <div><span>แบบร่าง</span><strong>{cases.filter(c=>c.status==='draft').length}</strong></div>
         <div><span>เคส LPR</span><strong>{cases.filter(c=>c.alarm_source==='LPR').length}</strong></div>
       </div>
+       {pdfCheck.error&&<p className="cr-muted" role="status">ตรวจสอบไฟล์ PDF ไม่สำเร็จ: {pdfCheck.error}</p>}
+       {canDeleteAny&&cleanupReadError&&<p className="cr-muted" role="status">ตรวจสอบไฟล์ค้างไม่สำเร็จ: {cleanupReadError}</p>}
+       {canDeleteAny&&cleanupPending.length>0&&<div className="cr-panel cr-actions"><span className="cr-muted">มีไฟล์ค้างจากใบคำร้องที่ลบแล้ว {cleanupPending.length} รายการ</span><button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={retryDeletedCleanup}><RefreshCw size={15}/> ล้างไฟล์ค้าง</button></div>}
       <div className="cr-panel cr-table-wrap"><table className="cr-table"><thead><tr><th>เลขเคส</th><th>วันที่ข้อมูล</th><th>กล้อง / IP</th><th>ที่มา</th><th>สถานะ</th><th></th></tr></thead><tbody>
         {visibleCases.map(c=><tr key={c.id}><td><b>{caseLabel(c)}</b>{canChooseCenter&&<><br/><small>{CENTER_NAMES[c.center_id]||c.center_id}</small></>}</td><td>{c.report_date}<br/><small>{SHIFTS[c.shift]}</small></td>
           <td>{c.camera_name||'-'}<br/><small>{c.camera_ip||'-'}</small></td><td>{c.alarm_source||'-'}</td>
-          <td><span className={`cr-status cr-${c.status}`}>{c.status==='submitted'?'ส่งแล้ว':c.status==='draft'?'แบบร่าง':'ยกเลิก'}</span></td>
+          <td><span className={`cr-status cr-${c.status}`}>{c.status==='submitted'?'ส่งแล้ว':c.status==='draft'?'แบบร่าง':'ยกเลิก'}</span>
+             {pdfCheck.ids!==null&&!pdfCheck.ids.has(c.id)&&<small style={{display:'block',marginTop:6,color:'#fbbf24',fontWeight:600}} title="ไม่พบไฟล์ PDF ในรายการหลักฐานที่บันทึกไว้">⚠ ไม่พบ PDF</small>}
+           </td>
           <td>
             <div className="cr-case-row-actions">
               {['draft','submitted'].includes(c.status)&&<button type="button" className="cr-btn cr-line-button" disabled={Boolean(busy)} onClick={()=>setLineCaseId(c.id)}><Share2 size={15}/> แชร์ LINE</button>}
-              {canEdit && c.status === 'draft' ? <>
-                <button type="button" className="cr-btn"
-                  disabled={Boolean(busy)} onClick={()=>openCase(c)}
-                  title="เปิดเคสแบบร่างเพื่อแก้ไข">
-                  เปิดเคส
-                </button>
-                <button type="button" className="cr-btn cr-case-danger"
-                  disabled={Boolean(busy)} onClick={()=>removeDraftCase(c)}
-                  title="ลบเคสแบบร่างและหลักฐานทั้งหมดอย่างถาวร">
-                  <Trash2 size={15}/> ลบ
-                </button>
-              </> : (
-                <button type="button" className="cr-btn"
-                  disabled={Boolean(busy)} onClick={()=>openCase(c)}>
-                  เปิดเคส
-                </button>
-              )}
+              <button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={()=>openCase(c)}>เปิดเคส</button>
+              {canDeleteAny&&(role==='admin'||Number(c.center_id)===Number(profile?.center_id))&&<button type="button" className="cr-btn cr-case-danger" disabled={Boolean(busy)} onClick={()=>removeCase(c)} title="ลบใบคำร้องและหลักฐานอย่างถาวร"><Trash2 size={15}/> ลบ</button>}
             </div>
           </td></tr>)}
         {!visibleCases.length&&<tr><td colSpan="6" className="cr-empty">ยังไม่มีข้อมูลในช่วงที่เลือก</td></tr>}
