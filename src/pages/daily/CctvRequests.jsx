@@ -1,3 +1,8 @@
+// CCTV_LPR_SAVE_COPY_IMAGE_V1
+// CCTV_LPR_PREVIEW_POLISH_V1
+// CCTV_LPR_INTERACTIVE_PREVIEW_V1
+// CCTV_LPR_ACTION_MATRIX_V1
+// CCTV_LPR_LANDSCAPE_REVIEW_V1
 // CCTV_REQUESTS_CASE_WORKFLOW_V1
 // CCTV_REQUESTS_ADMIN_ALL_V1
 // CCTV_REQUESTS_CENTRAL_READ_V1
@@ -17,7 +22,7 @@ import JSZip from 'jszip'
 import * as XLSX from 'xlsx'
 import { supabase } from '../../lib/supabase'
 import './CctvRequests.css'
-import CctvLprMonthlyReport from './CctvLprMonthlyReport'
+import CctvLprMonthlyReport, { normalizeLprReview } from './CctvLprMonthlyReport'
 import CctvRequestLineShare from './CctvRequestLineShare'
 import { Share2 } from 'lucide-react'
 
@@ -56,7 +61,7 @@ const errMessage = e => e?.message || String(e) || 'เกิดข้อผิ�
 const blankForm = (centerId) => ({
   center_id: centerId, report_date: todayTH(), shift:shiftNow(), network_type:'general', camera_ip:'',
   record_date:todayTH(),record_time:nowTH(),operator_name:'',event_type_code:'',alarm_source:'ใบคำร้อง',
-  event_date:todayTH(),event_time:nowTH(),event_description:'',national_cctv_unit:'',case_reference:'',
+  event_date:todayTH(),event_time:nowTH(),event_description:'',national_cctv_unit:'',case_reference:'',cr_lpr_review:{},
 })
 
 const fileType = file => {
@@ -230,8 +235,11 @@ export default function CctvRequests({profile}) {
     setPendingThumbs(Object.fromEntries(entries))
     return ()=>entries.forEach(([,url])=>URL.revokeObjectURL(url))
   },[pendingAdds])
-  const canGenerateLpr = saved && !readOnly && (!isRevision || (pendingAdds.length===0 && pendingDeletes.length===0 && ['case_reference','report_date','shift','record_date','record_time','operator_name','event_type_code','alarm_source','event_date','event_time','event_description','national_cctv_unit','camera_ip'].every(k=>String(form[k]??'')===String(active?.[k]??'')))) && Number(form.event_type_code) === 4 && lpaSubtype === 'LPR' && ['plate','face','overview'].every(k=>Boolean(lprSelections[k])) && new Set(Object.values(lprSelections)).size === 3 && ['plate','face','overview'].every(k=>lprSelections[k]===lprSavedSelections[k])
-  const setField = (k,v) => setForm(f=>({...f,[k]:v}))
+  const lprReviewDirty = JSON.stringify(normalizeLprReview(form.cr_lpr_review)) !== JSON.stringify(normalizeLprReview(active?.cr_lpr_review))
+  const useLprReview = (Number(form.event_type_code)===4&&lpaSubtype==='LPR') || Object.keys(active?.cr_lpr_review||{}).length>0
+  const canRenderLpr = saved && !lprReviewDirty && (pendingAdds.every(f=>f.file_type==='lpr_report') && pendingDeletes.length===0 && ['case_reference','report_date','shift','record_date','record_time','operator_name','event_type_code','alarm_source','event_date','event_time','event_description','national_cctv_unit','camera_ip'].every(k=>String(form[k]??'')===String(active?.[k]??''))) && Number(form.event_type_code) === 4 && lpaSubtype === 'LPR' && ['plate','face','overview'].every(k=>Boolean(lprSelections[k])) && new Set(Object.values(lprSelections)).size === 3 && ['plate','face','overview'].every(k=>lprSelections[k]===lprSavedSelections[k])
+  const canGenerateLpr = !readOnly && canRenderLpr && pendingAdds.length===0
+  const setField = (k,v) => setForm(f=>({...f,...(k==='event_type_code'&&String(f[k])!==String(v)?{cr_lpr_review:{}}:{}),[k]:v}))
 
   const reload = useCallback(async () => {
     const seq = ++listSeq.current
@@ -517,8 +525,20 @@ export default function CctvRequests({profile}) {
         const updated = await saveSubmittedRevision(payload)
         return updated
       }
-      const {data:id,error:saveError}=await supabase.rpc('cctv_request_save_draft_manual',payload)
+      let id
+      if(useLprReview){
+        const pLpa={p_case_id:active?.id||null,p_subtype:Number(form.event_type_code)===4?lpaSubtype:null,
+          p_plate_letters:lpaSubtype==='LPR'?plateLetters:null,p_plate_number:lpaSubtype==='LPR'?plateNumber:null,p_plate_province:lpaSubtype==='LPR'?plateProvince:null,
+          p_plate_image_id:lpaSubtype==='LPR'?(lprSelections.plate||null):null,p_face_image_id:lpaSubtype==='LPR'?(lprSelections.face||null):null,p_overview_image_id:lpaSubtype==='LPR'?(lprSelections.overview||null):null}
+        const response=await supabase.rpc('cr_save_draft_with_lpr_review',{p_payload:payload,p_lpa:pLpa,p_officer_ids:officerIds.slice(0,1),p_review:normalizeLprReview(form.cr_lpr_review)})
+        if(response.error)throw response.error
+        id=response.data
+        if(!id)throw new Error('ไม่ได้รับ ID เคส กรุณารีเฟรชรายการก่อนบันทึกซ้ำ')
+        setActive(prev=>({...prev,id,status:'draft',case_reference:manualNumber}))
+      }else{
+      const {data:draftId,error:saveError}=await supabase.rpc('cctv_request_save_draft_manual',payload)
       if(saveError)throw saveError
+      id=draftId
       if(!id)throw new Error('บันทึกเคสแล้วแต่ไม่ได้รับ ID กรุณารีเฟรชรายการก่อนลองใหม่')
       // Retain the new ID even if either subsequent RPC fails; retry updates this draft.
       setActive(prev=>({...prev,id,status:'draft',case_reference:manualNumber}))
@@ -539,6 +559,7 @@ export default function CctvRequests({profile}) {
         p_officer_ids: officerIds.slice(0, 1),
       })
       if(officerError)throw officerError
+      }
       const {data:updated,error:loadError}=await supabase.from('cctv_request_cases')
         .select('*').eq('id',id).single()
       if(loadError)throw loadError
@@ -588,7 +609,8 @@ export default function CctvRequests({profile}) {
         for(const f of entries){uploaded.push(f.path);await uploadObject(f.file,f.path,setProgress)}
       }
       rpcStarted=true
-      const response=await supabase.rpc('cr_save_submitted_revision',{
+      const response=await supabase.rpc(useLprReview?'cr_save_revision_with_lpr_review':'cr_save_submitted_revision',{
+        ...(useLprReview?{p_review:normalizeLprReview(form.cr_lpr_review)}:{}),
         p_case_id:active.id,p_expected_revision:active.cr_edit_revision,p_payload:payload,p_lpa:pLpa,p_officer_ids:officerIds.slice(0,1),
         p_uploads:entries.map(({file,...meta})=>meta),p_remove_ids:pendingDeletes,
       })
@@ -746,22 +768,105 @@ export default function CctvRequests({profile}) {
     a.href=url;a.download=safeName(name);document.body.appendChild(a);a.click();a.remove()
     setTimeout(()=>URL.revokeObjectURL(url),60000)
   }
+  const renderLprImages = async () => {
+      const node=lprReportRef.current
+      const alerts=Array.from(node.querySelectorAll('[data-lpr-alert-index]'))
+      if(!alerts.length)throw new Error('ยังไม่มีประวัติ LPR สำหรับสร้างรายงาน')
+      await document.fonts?.ready
+      await Promise.all(Array.from(node.querySelectorAll('img')).map(img=>img.decode?.().catch(()=>{})))
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+      // Keep all alerts in preview. Split only exceptionally long exported images
+      // at Alert boundaries to avoid browser canvas and memory limits.
+      const ranges=[];let first=0;let height=0
+      const base=node.offsetHeight-alerts.reduce((n,el)=>n+el.offsetHeight,0)
+      for(let i=0;i<alerts.length;i++){
+        const h=alerts[i].offsetHeight
+        if(i>first&&(height+h+Math.max(0,base)>10000||i-first>=12)){ranges.push([first,i]);first=i;height=0}
+        height+=h
+      }
+      ranges.push([first,alerts.length])
+      const files=[]
+      for(let page=0;page<ranges.length;page++){
+        const [from,to]=ranges[page]
+        const canvas=await html2canvas(node,{scale:1,width:1920,backgroundColor:'#f8fafc',useCORS:true,windowWidth:1920,windowHeight:1080,
+          onclone:doc=>{
+            const sheet=doc.querySelector('.cr-lpr2-sheet')
+            if(!sheet)throw new Error('ไม่พบรายงาน LPR ในเอกสารสำหรับสร้างภาพ')
+            const fit=sheet.closest('.cr-lpr2-fit'),vp=sheet.closest('.cr-lpr2-viewport')
+            if(fit){fit.style.width='1920px';fit.style.height='auto';fit.style.overflow='visible';fit.style.margin='0'}
+            if(vp){vp.style.width='1920px';vp.style.maxWidth='none';vp.style.height='auto';vp.style.overflow='visible';vp.style.padding='0';vp.style.border='0'}
+            sheet.style.transform='none';sheet.style.position='relative';sheet.style.width='1920px'
+            sheet.querySelectorAll('[data-lpr-preview-only]').forEach(el=>el.remove())
+            sheet.querySelectorAll('button.cr-lpr2-interactive').forEach(el=>{
+              const staticEl=doc.createElement(el.classList.contains('cr-lpr2-side-check-row')?'div':'span')
+              staticEl.className=el.className.replace('cr-lpr2-interactive','').trim()
+              while(el.firstChild)staticEl.appendChild(el.firstChild)
+              el.replaceWith(staticEl)
+            })
+            sheet.querySelectorAll('[data-lpr-alert-index]').forEach(el=>{const i=Number(el.dataset.lprAlertIndex);if(i<from||i>=to)el.style.display='none'})
+            sheet.querySelectorAll('[data-lpr-timeline-index]').forEach(el=>{const i=Number(el.dataset.lprTimelineIndex);if(i<from||i>=to)el.remove()})
+            // Only the cloned export page is modified; the live preview retains every alert.
+            sheet.querySelectorAll('[data-lpr-plan-block]').forEach(block=>{
+              block.querySelectorAll('[data-lpr-plan-index]').forEach(cell=>{const i=Number(cell.dataset.lprPlanIndex);if(i<from||i>=to)cell.remove()})
+              if(!block.querySelector('[data-lpr-plan-index]'))block.remove()
+            })
+            const remainingColumns=Math.max(1,...Array.from(sheet.querySelectorAll('.cr-lpr2-matrix thead tr')).map(row=>row.children.length-1))
+            sheet.querySelector('.cr-lpr2-summary')?.style.setProperty('--lpr-target-width',`${Math.max(29,45-(remainingColumns-1)*4)}%`)
+            const pageLabel=sheet.querySelector('[data-lpr-export-page]')
+            if(pageLabel&&ranges.length>1)pageLabel.textContent=`หน้า ${page+1}/${ranges.length}`
+            if(sheet.offsetHeight>12000)throw new Error('หน้ารายงานสูงเกินขนาด Canvas ที่ปลอดภัย กรุณาลดความยาวข้อมูลประกอบ')
+          }})
+        const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
+        canvas.width=0;canvas.height=0
+        if(!blob)throw new Error('สร้างภาพรายงานไม่สำเร็จ')
+        const suffix=ranges.length>1?`_P${String(page+1).padStart(2,'0')}`:''
+        files.push(new File([blob],`LPR_${safeName(caseLabel(active))}${suffix}.png`,{type:'image/png'}))
+      }
+      return files
+  }
   const lprImage = async () => {
-    if(!active?.id){setError('บันทึกเคสก่อนสร้างภาพรายงาน LPR');return}
-    if(!lprReportRef.current)return
-    if(!canGenerateLpr){setError('เลือกภาพทั้ง 3 ช่องและบันทึกแบบร่างก่อนสร้างรายงาน LPR');return}
-    setBusy('report');setError('')
+    if(!active?.id || busy || !lprReportRef.current)return
+    if(!canGenerateLpr){setError('บันทึกข้อมูล LPR และผลตรวจสอบก่อนสร้างรายงาน');return}
+    setBusy('report');setError('');setMessage('')
     try{
-      const canvas=await html2canvas(lprReportRef.current,{scale:2,backgroundColor:'#ffffff',useCORS:true})
-      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
-      if(!blob)throw new Error('สร้างภาพรายงานไม่สำเร็จ')
-      const file=new File([blob],`LPR_${safeName(caseLabel(active))}.png`,{type:'image/png'})
-      if(isRevision){stageRevisionFiles([file],'lpr_report');return}
-      await performUpload(file,'lpr_report')
-      const {data}=await supabase.from('cctv_request_files').select('*').eq('case_id',active.id).order('created_at')
-      setCaseFiles(data||[]);setMessage('สร้างและแนบภาพรายงาน LPR แล้ว')
+      const files=await renderLprImages()
+      if(revisionFiles.reduce((n,f)=>n+Number(f.file_size_bytes||0),0)+files.reduce((n,f)=>n+f.size,0)>LIMIT)throw new Error('พื้นที่หลักฐานไม่พอสำหรับภาพรายงานทั้งหมด (จำกัด 200 MB)')
+      if(isRevision){stageRevisionFiles(files,'lpr_report');return}
+      for(const file of files)await performUpload(file,'lpr_report')
+      setMessage(`สร้างและแนบภาพรายงาน LPR ${files.length} ภาพแล้ว`)
     }catch(e){setError(errMessage(e))}
-    finally{setBusy('')}
+    finally{
+      if(!isRevision){try{const {data,error:readError}=await supabase.from('cctv_request_files').select('*').eq('case_id',active.id).order('created_at');if(readError)throw readError;setCaseFiles(data||[])}catch(e){setError(errMessage(e))}}
+      setBusy('');setProgress(0)
+    }
+  }
+  const lprCopy = async (cachedFile=null) => {
+    if(!active?.id||busy||!lprReportRef.current||!canRenderLpr)return null
+    if(!window.isSecureContext||!navigator.clipboard?.write||typeof ClipboardItem!=='function'){
+      setError('เบราว์เซอร์ไม่รองรับการคัดลอกภาพ กรุณาเปิดผ่าน HTTPS ด้วย Chrome หรือ Edge รุ่นปัจจุบัน');return null
+    }
+    setBusy('report-copy');setError('');setMessage('')
+    try{
+      if(cachedFile){
+        await navigator.clipboard.write([new ClipboardItem({'image/png':cachedFile})])
+        setMessage('คัดลอกภาพรายงานแล้ว');return true
+      }
+      // Start clipboard.write directly in the click handler, with a promised PNG.
+      // This preserves browser user-activation during the asynchronous canvas capture.
+      const rendering=renderLprImages()
+      const png=rendering.then(files=>{if(!files.length)throw new Error('ไม่มีภาพรายงาน');return files[0]})
+      png.catch(()=>{})
+      let writing
+      try{writing=navigator.clipboard.write([new ClipboardItem({'image/png':png})])}
+      catch(e){writing=Promise.reject(e)}
+      const [rendered,written]=await Promise.allSettled([rendering,writing])
+      if(rendered.status==='rejected')throw rendered.reason
+      if(written.status==='rejected')throw written.reason
+      const files=rendered.value
+      setMessage(files.length>1?`คัดลอกภาพหน้า 1/${files.length} แล้ว · เลือกหน้าถัดไปในพรีวิว`:'คัดลอกภาพรายงานแล้ว · วางด้วย Ctrl+V ได้เลย')
+      return files
+    }catch(e){setError('คัดลอกภาพไม่สำเร็จ: '+errMessage(e)+' · ตรวจสอบสิทธิ์ Clipboard ของเบราว์เซอร์');return null}
+    finally{setBusy('');setProgress(0)}
   }
   const submit = async () => {
     if(!saved || readOnly || busy || active.status!=='draft')return
@@ -1038,6 +1143,7 @@ export default function CctvRequests({profile}) {
         {Number(form.event_type_code) === 4 && (
           <Field label="หัวข้อย่อย LPA/AI" required>
             <select value={lpaSubtype} disabled={readOnly} onChange={e => {
+              if(e.target.value!==lpaSubtype)setField('cr_lpr_review',{})
               setLpaSubtype(e.target.value)
               if (e.target.value === 'LPR') setField('alarm_source', 'LPR')
             }}>
@@ -1049,15 +1155,15 @@ export default function CctvRequests({profile}) {
         {Number(form.event_type_code) === 4 && lpaSubtype === 'LPR' && <>
           <Field label="หมวดอักษรทะเบียน" required>
             <input value={plateLetters} disabled={readOnly} maxLength={20}
-              placeholder="เช่น ขฌ" onChange={e=>setPlateLetters(e.target.value)}/>
+              placeholder="เช่น ขฌ" onChange={e=>{setPlateLetters(e.target.value);setField('cr_lpr_review',{})}}/>
           </Field>
           <Field label="เลขทะเบียนรถ" required>
             <input value={plateNumber} disabled={readOnly} maxLength={7}
               inputMode="numeric" placeholder="เช่น 1120"
-              onChange={e=>setPlateNumber(e.target.value)}/>
+              onChange={e=>{setPlateNumber(e.target.value);setField('cr_lpr_review',{})}}/>
           </Field>
           <Field label="จังหวัดทะเบียน" required>
-            <select value={plateProvince} disabled={readOnly} onChange={e=>setPlateProvince(e.target.value)}>
+            <select value={plateProvince} disabled={readOnly} onChange={e=>{setPlateProvince(e.target.value);setField('cr_lpr_review',{})}}>
               <option value="">เลือกจังหวัด</option>
               {LPR_PROVINCES.map(p=><option key={p} value={p}>{p}</option>)}
             </select>
@@ -1215,10 +1321,12 @@ export default function CctvRequests({profile}) {
           supabase={supabase} bucket={BUCKET}
           active={active} caseFiles={revisionFiles} evidenceThumbs={{...evidenceThumbs,...pendingThumbs}}
           selections={lprSelections} setSelections={setLprSelections}
-          reportRef={lprReportRef} onGenerate={lprImage}
-          canGenerate={canGenerateLpr} readOnly={readOnly}
+          reportRef={lprReportRef} onGenerate={lprImage} onCopy={lprCopy}
+          canGenerate={canGenerateLpr} canCopy={canRenderLpr} readOnly={readOnly}
           busy={busy} refreshKey={lprRefresh}
           centerNames={CENTER_NAMES}
+          review={form.cr_lpr_review} onReviewChange={value=>setField('cr_lpr_review',value)}
+          plateLetters={plateLetters} plateNumber={plateNumber} plateProvince={plateProvince}
         />
       )}
 

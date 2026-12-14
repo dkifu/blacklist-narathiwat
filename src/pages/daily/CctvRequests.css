@@ -719,3 +719,370 @@
 .cr-line-consent small{color:#f3d393;font-size:12px}
 .cr-line-consent select{background:#162338;color:#e8eef6;border:1px solid #42546a;border-radius:6px;padding:6px}
 @media(max-width:650px){.cr-line-dialog{max-height:98vh}.cr-line-scroll{padding:10px}.cr-line-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.cr-file-selection span{min-width:100%}}
+
+/* CCTV_LPR_LANDSCAPE_REVIEW_V1 — isolated from other CCTV request panels */
+.cr-lpr2-panel{min-width:0;max-width:100%}
+.cr-lpr2-editor{background:#101d2b;border:1px solid #35485d;border-radius:11px;padding:16px;margin:14px 0;min-width:0}
+.cr-lpr2-editor h4{display:flex;align-items:center;gap:8px;margin:0 0 14px;color:#dce9f7;font-size:15px}
+.cr-lpr2-editor h5{margin:0 0 12px;color:#b8d5f1;font-size:13px}
+.cr-lpr2-lookup{display:flex;align-items:center;flex-wrap:wrap;gap:12px;border:1px solid #465b73;border-radius:8px;padding:12px;margin-bottom:14px;background:#142438}
+.cr-lpr2-lookup>div{flex:1;min-width:220px;display:grid;gap:5px;color:#dce9f7}
+.cr-lpr2-lookup small{color:#a5b8ce;font-size:12px}
+.cr-lpr2-lookup.found{background:#413018;border-color:#d69b39;color:#ffe2a0}
+.cr-lpr2-light{width:12px;height:12px;border-radius:50%;background:#8196ab;flex-shrink:0}
+.cr-lpr2-lookup.found .cr-lpr2-light{background:#ffc247;box-shadow:0 0 0 4px #d69b3933,0 0 12px #ffc247}
+.cr-lpr2-lookup select{max-width:300px}
+.cr-lpr2-edit-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.cr-lpr2-editor label{display:grid;gap:6px;min-width:0;color:#c8daec;font-size:12px}
+.cr-lpr2-editor input,.cr-lpr2-editor select,.cr-lpr2-editor textarea{box-sizing:border-box;width:100%;min-width:0;border:1px solid #3b5069;border-radius:7px;background:#0c1724;color:#e7eef8;padding:9px;font:inherit}
+.cr-lpr2-editor input:disabled,.cr-lpr2-editor select:disabled,.cr-lpr2-editor textarea:disabled{opacity:.8;cursor:default}
+.cr-lpr2-check-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.cr-lpr2-check-grid>div{display:grid;gap:8px;align-content:start;min-width:0}
+.cr-lpr2-check-grid label{grid-template-columns:minmax(0,1fr) minmax(135px,40%);align-items:center}
+.cr-lpr2-check-grid textarea{grid-column:1/-1}
+.cr-lpr2-preview-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:18px;color:#cedded}
+.cr-lpr2-preview-tools .cr-actions{align-items:center;flex-wrap:wrap}
+.cr-lpr2-viewport{box-sizing:border-box;width:100%;min-width:0;max-width:100%;overflow:auto;padding:12px;margin-top:10px;background:#0a111b;border:1px solid #2e4054;border-radius:12px;scrollbar-width:thin;scrollbar-color:#3d526b #111b28}
+.cr-lpr2-viewport:fullscreen{width:100%;height:100%;border-radius:0;background:#0a111b;overflow:auto}
+.cr-lpr2-fit{position:relative;margin:0 auto;overflow:hidden;flex-shrink:0}
+.cr-lpr2-sheet,.cr-lpr2-sheet *{box-sizing:border-box}
+.cr-lpr2-sheet{position:absolute;left:0;top:0;width:1920px;min-height:1080px;transform-origin:top left;background:#f8fafc;color:#132a43;font-family:Tahoma,Arial,sans-serif;font-size:23px;line-height:1.42;display:flex;flex-direction:column;text-align:left;overflow-wrap:anywhere}
+.cr-lpr2-head{display:grid;grid-template-columns:145px minmax(0,1fr) 375px 330px;gap:26px;align-items:center;min-height:145px;padding:24px 35px;background:#092b50;color:#fff;border-bottom:5px solid #1566a9}
+.cr-lpr2-head-icon{display:flex;align-items:center;justify-content:center;border-right:2px solid #7aa3cd;min-height:92px;color:white}
+.cr-lpr2-head-main{min-width:0;display:grid;gap:3px}
+.cr-lpr2-head-main small{font-size:22px;letter-spacing:1px;color:#b8d7f5;font-weight:700}
+.cr-lpr2-sheet .cr-lpr2-head-main h2{margin:0;font-size:49px;line-height:1.18;color:white;letter-spacing:0}
+.cr-lpr2-head-main span{font-size:25px;color:#dceafb}
+.cr-lpr2-count{border:2px solid #75b4ed;border-radius:18px;background:#104477;display:flex;gap:20px;align-items:center;justify-content:center;padding:12px 15px;color:#fff;font-size:22px;text-align:center}
+.cr-lpr2-count strong{display:block;color:#ffdf4d;font-size:45px;line-height:1.1;margin-top:5px}
+.cr-lpr2-month{display:flex;gap:16px;align-items:center;border-left:2px solid #6f94b9;padding-left:22px;color:#dceafb;font-size:20px}
+.cr-lpr2-month b{display:block;color:white;font-size:25px}
+.cr-lpr2-content{padding:20px 28px;display:flex;flex-direction:column;gap:17px;flex:1;min-width:0}
+.cr-lpr2-summary{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:stretch}
+.cr-lpr2-section{border:2px solid #c6d4e2;border-radius:14px;background:#fff;overflow:hidden;min-width:0}
+.cr-lpr2-band{display:flex;align-items:center;gap:15px;background:#123f69;padding:10px 22px;color:#fff;font-size:28px;font-weight:700}
+.cr-lpr2-band svg,.cr-lpr2-photo-label svg{flex-shrink:0}
+.cr-lpr2-target{padding:12px 20px 5px;display:grid;gap:0}
+.cr-lpr2-target>div{display:grid;grid-template-columns:32% minmax(0,1fr);border-bottom:1px solid #cedbe8;align-items:stretch;font-size:21px}
+.cr-lpr2-target>div>b{background:#e0ebf7;padding:6px 12px;color:#1d3e61}
+.cr-lpr2-target>div>span,.cr-lpr2-target>div>strong{padding:6px 15px;color:#142e48;white-space:pre-wrap;overflow-wrap:anywhere}
+.cr-lpr2-target>div:first-child strong{font-size:29px;font-weight:800;color:#0c4279}
+.cr-lpr2-source{display:block;color:#526c85;font-size:17px;padding:8px 20px 13px}
+.cr-lpr2-summary-rows{padding:13px 22px;display:grid;gap:0}
+.cr-lpr2-summary-rows>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:15px;padding:16px 0;border-bottom:1px solid #d8e3ee;font-size:23px}
+.cr-lpr2-summary-rows b{background:#e1edf8;border-radius:18px;color:#114c82;padding:5px 14px;font-size:21px;text-align:center}
+.cr-lpr2-alert{padding:16px 18px;border-bottom:2px solid #cbd8e5;background:white}
+.cr-lpr2-alert:last-child{border-bottom:0}
+.cr-lpr2-alert-grid{display:grid;grid-template-columns:minmax(0,390px) repeat(3,minmax(0,1fr));gap:16px;align-items:stretch}
+.cr-lpr2-meta{background:#f2f7fc;border:1px solid #d2deea;border-radius:10px;min-width:0;overflow:hidden}
+.cr-lpr2-alert-head{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#e1ebf7;color:#143b64;padding:9px 11px;min-height:48px}
+.cr-lpr2-alert-head strong{color:white;background:#075b9e;border-radius:6px;padding:3px 10px;font-size:25px;white-space:nowrap}
+.cr-lpr2-alert-head b{font-size:19px;text-align:right}
+.cr-lpr2-meta dl{display:grid;grid-template-columns:39% minmax(0,1fr);align-items:start;margin:8px 12px;gap:0;font-size:20px;line-height:1.4}
+.cr-lpr2-meta dt,.cr-lpr2-meta dd{padding:7px 2px;margin:0;border-bottom:1px solid #d7e1eb;overflow-wrap:anywhere}
+.cr-lpr2-meta dt{color:#526e8a}.cr-lpr2-meta dd{color:#102e4a;font-weight:600}
+.cr-lpr2-photo{display:flex;flex-direction:column;min-width:0;border-radius:9px;overflow:hidden;border:1px solid #bccfdf;background:#f3f6f9}
+.cr-lpr2-photo-label{background:#0f4a7c;color:white;font-size:24px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:12px;text-align:center;padding:9px 8px;min-height:49px}
+.cr-lpr2-photo-frame{height:247px;min-height:247px;display:flex;align-items:center;justify-content:center;background:#e8eef4;overflow:hidden;padding:6px}
+.cr-lpr2-photo-frame img{display:block;max-width:100%;max-height:100%;cursor:zoom-in;flex-shrink:0}
+.cr-lpr2-photo-frame span{color:#61768c;font-size:21px;text-align:center}
+.cr-lpr2-alert-checks{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;background:#f0f5fa;border-radius:8px;padding:11px;margin-top:12px}
+.cr-lpr2-alert-checks>div{display:grid;gap:4px;min-width:0;text-align:center;align-content:start}
+.cr-lpr2-alert-checks small{font-size:17px;color:#405c75;overflow-wrap:anywhere}
+.cr-lpr2-status{display:block;padding:4px 5px;border-radius:5px;font-size:17px;color:#53657a;background:#e1e8ef;font-weight:600;overflow-wrap:anywhere}
+.cr-lpr2-confirmed,.cr-lpr2-done{color:#166344;background:#d9eee3}.cr-lpr2-mismatch{color:#972e2e;background:#fde3e3}.cr-lpr2-na{color:#607084;background:#e6ebf0}
+.cr-lpr2-note{margin:8px 0 0;color:#45627c;font-size:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+.cr-lpr2-empty{padding:35px;text-align:center;color:#526b83}
+.cr-lpr2-timeline{display:flex;gap:22px;align-items:stretch;padding:12px;background:#eaf2fa;border-radius:12px;border:1px solid #d3e0ed;min-width:0}
+.cr-lpr2-timeline-title{flex:0 0 320px;display:flex;align-items:center;gap:12px;font-size:26px;font-weight:800;padding:10px 12px;color:#174c7d;min-width:0}
+.cr-lpr2-timeline-track{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:16px 0;align-items:stretch}
+.cr-lpr2-timeline-node{flex:0 0 33.333%;min-width:0;display:flex;align-items:center;position:relative;padding:0 15px 0 24px;gap:11px}
+.cr-lpr2-timeline-node:before{content:'';position:absolute;left:0;right:0;top:50%;height:3px;background:#84add1;z-index:0}
+.cr-lpr2-timeline-node i{position:relative;z-index:1;width:16px;height:16px;background:#075b9e;border-radius:50%;flex-shrink:0}
+.cr-lpr2-timeline-node>div{position:relative;z-index:1;background:#d8e8f8;border-radius:10px;padding:8px 12px;min-width:0;flex:1;display:grid;gap:2px;font-size:19px;color:#15395c}
+.cr-lpr2-timeline-node strong{font-size:23px;color:#104b80}
+.cr-lpr2-footer{margin-top:auto;display:flex;align-items:center;gap:15px;min-height:58px;padding:12px 30px;color:#fff;background:#092b50;font-size:23px}
+.cr-lpr2-footer span:first-of-type{margin-left:auto}.cr-lpr2-footer [data-lpr-export-page]:empty{display:none}
+@media(max-width:820px){.cr-lpr2-edit-grid,.cr-lpr2-check-grid{grid-template-columns:1fr}.cr-lpr2-lookup select{max-width:100%}.cr-lpr2-preview-tools .cr-actions{justify-content:flex-start}}
+
+/* CCTV_LPR_TARGET_FIELDS_V2 */
+
+
+/* CCTV_LPR_CATEGORY_ACTION_PLAN_V3 */
+.cr-lpr2-plan-summary h5{margin:12px 0 0;padding:9px 12px;background:#e2edf8;color:#17456f;border-radius:7px;font-size:22px;font-weight:700}
+.cr-lpr2-plan-summary>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:15px;padding:12px 0;border-bottom:1px solid #d8e3ee;font-size:22px}
+.cr-lpr2-alert-plan-title{font-size:20px;font-weight:700;color:#17456f;margin:12px 0 0;padding:0 10px}
+.cr-lpr2-alert-actions{margin-top:5px}
+
+
+/* CCTV_LPR_REPORT_BALANCE_V1 */
+.cr-lpr2-summary{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;gap:14px!important;align-items:stretch!important}
+.cr-lpr2-summary .cr-lpr2-section{min-width:0}
+.cr-lpr2-summary .cr-lpr2-section{display:flex;flex-direction:column}
+.cr-lpr2-target{padding:10px 16px 4px!important;flex:1;grid-auto-rows:minmax(min-content,1fr)}
+.cr-lpr2-target>div{align-items:center!important}
+.cr-lpr2-target>div>b{align-self:stretch;display:flex;align-items:center}
+.cr-lpr2-target>div{grid-template-columns:29% minmax(0,1fr)!important;font-size:18px!important;line-height:1.15!important}
+.cr-lpr2-target>div>b{padding:5px 10px!important;line-height:1.15!important}
+.cr-lpr2-target>div>span,.cr-lpr2-target>div>strong{padding:5px 12px!important;line-height:1.15!important;white-space:normal!important;word-break:break-word}
+.cr-lpr2-target>div:first-child strong{font-size:22px!important;font-weight:800!important;line-height:1.08!important;letter-spacing:0!important}
+.cr-lpr2-summary-rows{padding:10px 16px!important;gap:0!important}
+.cr-lpr2-summary-rows>div{padding:10px 0!important;gap:10px!important;font-size:18px!important;line-height:1.2!important}
+.cr-lpr2-summary-rows b{font-size:17px!important;padding:4px 10px!important;border-radius:16px!important}
+.cr-lpr2-source{font-size:14px!important;line-height:1.25!important}
+.cr-lpr2-alert-checks:not(.cr-lpr2-alert-actions){grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:8px!important;margin-top:10px!important}
+.cr-lpr2-alert-checks small{font-size:15px!important;line-height:1.15!important}
+.cr-lpr2-alert-plan-title{font-size:17px!important;margin-top:10px!important;padding:0 4px!important}
+.cr-lpr2-alert-actions{gap:8px!important}
+.cr-lpr2-alert-actions small{font-size:14px!important;line-height:1.15!important}
+.cr-lpr2-plan-summary h5{font-size:18px!important;padding:8px 10px!important;margin:10px 0 0!important}
+.cr-lpr2-plan-summary>div{font-size:18px!important;padding:10px 0!important;gap:10px!important}
+.cr-lpr2-plan-summary>div b{font-size:17px!important}
+
+/* CCTV_LPR_ACTION_MATRIX_V1: independent from edit controls and other pages */
+.cr-lpr2-summary{grid-template-columns:minmax(0,var(--lpr-target-width,45%)) minmax(0,1fr)!important;align-items:start!important}
+.cr-lpr2-summary>.cr-lpr2-section{min-width:0}
+.cr-lpr2-summary .cr-lpr2-target{padding:9px 13px 3px!important}
+.cr-lpr2-summary .cr-lpr2-target>div{grid-template-columns:36% minmax(0,1fr)!important;font-size:18px!important;line-height:1.2!important}
+.cr-lpr2-summary .cr-lpr2-target>div>b,.cr-lpr2-summary .cr-lpr2-target>div>span,.cr-lpr2-summary .cr-lpr2-target>div>strong{padding:6px 9px!important;line-height:1.2!important}
+.cr-lpr2-summary .cr-lpr2-target>div:first-child strong{font-size:21px!important}
+.cr-lpr2-summary .cr-lpr2-summary-rows{padding:9px 14px!important;gap:0!important}
+.cr-lpr2-matrix-block{min-width:0;margin-top:10px;border:1px solid #c7d8e9;border-radius:8px;overflow:hidden}
+.cr-lpr2-matrix-block h5{margin:0!important;padding:8px 11px!important;background:#e2edf8;color:#17456f;font-size:20px!important;font-weight:700;line-height:1.2!important}
+.cr-lpr2-matrix{width:100%;border-collapse:collapse;table-layout:fixed;color:#173650;font-size:18px;line-height:1.2;background:#fff}
+.cr-lpr2-matrix th,.cr-lpr2-matrix td{border:1px solid #d5e1ed;padding:7px 5px;vertical-align:middle;min-width:0;overflow-wrap:anywhere}
+.cr-lpr2-matrix thead th{font-size:17px;font-weight:700;background:#eff5fa;color:#17456f;text-align:center}
+.cr-lpr2-matrix thead th:first-child{width:auto;text-align:left;padding-left:10px}
+.cr-lpr2-matrix thead th:not(:first-child){width:139px}
+.cr-lpr2-matrix thead small{display:block;font-size:14px;color:#526c85;font-weight:500;margin-top:3px}
+.cr-lpr2-matrix tbody th{text-align:left;font-weight:500;padding:8px 10px;background:#fbfdff}
+.cr-lpr2-matrix tbody td{text-align:center;background:#fff;padding:5px}
+.cr-lpr2-matrix-status{display:block;border-radius:5px;padding:6px 2px;font-size:16px;font-weight:700;line-height:1.15;white-space:normal;color:#53657a;background:#e5ebf2}
+.cr-lpr2-matrix-status.cr-lpr2-done{color:#166344;background:#d9eee3}
+.cr-lpr2-matrix-status.cr-lpr2-na{color:#64748b;background:#f0f2f5}
+.cr-lpr2-matrix-status.cr-lpr2-pending{color:#855810;background:#fff0cf}
+
+/* CCTV_LPR_COMPACT_SIDE_CHECKS_V1 — report preview/export only */
+.cr-lpr2-sheet .cr-lpr2-summary{align-items:stretch!important}
+.cr-lpr2-sheet .cr-lpr2-summary>.cr-lpr2-section{display:flex;flex-direction:column;min-width:0}
+.cr-lpr2-sheet .cr-lpr2-summary .cr-lpr2-target{flex:1;grid-auto-rows:minmax(min-content,1fr);max-height:460px}
+.cr-lpr2-sheet .cr-lpr2-summary .cr-lpr2-source{margin-top:auto}
+/* Every plan block reserves five rows. B has two deliberately empty rows, not extra actions. */
+.cr-lpr2-sheet .cr-lpr2-matrix tbody tr{height:54px}
+.cr-lpr2-sheet .cr-lpr2-matrix tbody th{font-size:17px;line-height:1.2;padding:5px 9px;white-space:normal;overflow-wrap:anywhere}
+.cr-lpr2-sheet .cr-lpr2-matrix tbody td{padding:4px 5px}
+.cr-lpr2-sheet .cr-lpr2-matrix .cr-lpr2-matrix-spacer td{background:#fbfdff;padding:0;border-top:1px solid #e4ebf3;border-bottom:1px solid #e4ebf3}
+.cr-lpr2-sheet .cr-lpr2-matrix thead small{min-height:17px;line-height:17px}
+/* Five columns: Alert metadata | checks | plate | FACE | overview */
+.cr-lpr2-sheet .cr-lpr2-alert{padding:12px 14px}
+.cr-lpr2-sheet .cr-lpr2-alert-grid{grid-template-columns:minmax(0,355px) minmax(0,210px) repeat(3,minmax(0,1fr));gap:12px;align-items:stretch}
+.cr-lpr2-sheet .cr-lpr2-meta dl{font-size:18px;line-height:1.28;margin:6px 10px;grid-template-columns:37% minmax(0,1fr)}
+.cr-lpr2-sheet .cr-lpr2-meta dt,.cr-lpr2-sheet .cr-lpr2-meta dd{padding:6px 2px}
+.cr-lpr2-sheet .cr-lpr2-alert-head{padding:8px;min-height:48px}
+.cr-lpr2-sheet .cr-lpr2-alert-head strong{font-size:22px;padding:3px 7px}
+.cr-lpr2-sheet .cr-lpr2-alert-head b{font-size:17px;line-height:1.2}
+.cr-lpr2-sheet .cr-lpr2-photo-label{font-size:21px;gap:7px;padding:8px 4px;min-height:48px}
+.cr-lpr2-sheet .cr-lpr2-photo-label svg{width:22px;height:22px}
+.cr-lpr2-sheet .cr-lpr2-photo-frame{height:220px;min-height:220px;padding:6px}
+.cr-lpr2-sheet .cr-lpr2-photo-frame img{object-fit:contain}
+.cr-lpr2-side-checks{display:flex;flex-direction:column;background:#f2f7fc;border:1px solid #c6d7e8;border-radius:9px;overflow:hidden;min-width:0;color:#173650}
+.cr-lpr2-side-checks-head{display:flex;align-items:center;justify-content:center;gap:7px;background:#0f4a7c;color:#fff;font-weight:700;font-size:20px;min-height:48px;padding:7px 5px;line-height:1.2}
+.cr-lpr2-side-checks-head svg{flex-shrink:0}
+.cr-lpr2-side-checks-list{padding:5px 8px}
+.cr-lpr2-side-check-row{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:7px 2px;border-bottom:1px solid #d8e4ef;min-height:44px;font-size:17px;font-weight:600;line-height:1.25}
+.cr-lpr2-side-check-row:last-child{border-bottom:0}
+.cr-lpr2-side-check-row>span:first-child{min-width:0;overflow-wrap:anywhere}
+.cr-lpr2-check-symbol{display:flex;align-items:center;justify-content:center;flex:0 0 31px;height:31px;border-radius:6px;background:#fff0cf;color:#a16a13}
+.cr-lpr2-check-symbol svg{display:block;flex-shrink:0}
+.cr-lpr2-check-confirmed{color:#16834b;background:#d9eee3}
+.cr-lpr2-check-mismatch{color:#b13232;background:#fde3e3}
+.cr-lpr2-check-na{color:#64748b;background:#e6ebf0}
+.cr-lpr2-side-note{margin:0 9px 8px;padding:7px 2px 0;border-top:1px solid #d8e4ef;font-size:15px;line-height:1.3;color:#45627c;min-width:0}
+.cr-lpr2-side-note b,.cr-lpr2-side-note span{display:block}
+.cr-lpr2-side-note span{white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* CCTV_LPR_INTERACTIVE_PREVIEW_V1 */
+.cr-lpr2-sheet .cr-lpr2-head-icon img{display:block;width:82px;height:82px;object-fit:contain;flex-shrink:0}
+.cr-lpr2-side-checks-list{display:flex;flex-direction:column;flex:1;min-height:0}
+.cr-lpr2-side-checks-list>.cr-lpr2-side-check-row{flex:1;min-height:44px}
+.cr-lpr2-has-note .cr-lpr2-side-checks-list{flex:0 0 auto}
+.cr-lpr2-has-note .cr-lpr2-side-check-row{flex:0 0 auto}
+.cr-lpr2-side-checks-head{position:relative}
+.cr-lpr2-note-edit{position:absolute;right:5px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:white;padding:3px;display:flex;align-items:center;justify-content:center;cursor:pointer;border-radius:4px}
+.cr-lpr2-note-edit:hover{background:#ffffff30}
+.cr-lpr2-side-checks button.cr-lpr2-side-check-row{appearance:none;width:100%;background:transparent;color:inherit;border:0;border-bottom:1px solid #d8e4ef;border-radius:0;text-align:left;font-family:inherit;margin:0;box-shadow:none}
+.cr-lpr2-side-checks button.cr-lpr2-side-check-row:last-child{border-bottom:0}
+.cr-lpr2-matrix button.cr-lpr2-matrix-status{appearance:none;width:100%;border:0;box-shadow:none;margin:0;font-family:inherit;text-align:center;min-height:0}
+.cr-lpr2-interactive{cursor:pointer}
+.cr-lpr2-interactive:hover{outline:2px solid #4a91c6;outline-offset:-2px}
+.cr-lpr2-interactive:focus-visible,.cr-lpr2-note-edit:focus-visible{outline:3px solid #287bb8;outline-offset:-3px}
+.cr-lpr2-note-dialog{width:min(620px,calc(100vw - 32px));height:auto;max-height:90vh}
+.cr-lpr2-note-body{padding:16px;display:grid;gap:12px;overflow:auto}
+.cr-lpr2-note-body textarea{width:100%;box-sizing:border-box;resize:vertical;background:#111b28;color:#e2e8f0;border:1px solid #52657a;border-radius:8px;padding:12px;font:inherit}
+.cr-lpr2-note-body .cr-actions{justify-content:flex-end}
+
+/* CCTV_LPR_PREVIEW_POLISH_V1: all changes scoped to LPR report */
+.cr-lpr2-sheet .cr-lpr2-head-icon{min-height:120px}
+.cr-lpr2-sheet .cr-lpr2-head-icon img{width:128px;height:128px;max-width:100%;object-fit:contain}
+.cr-lpr2-sheet .cr-lpr2-meta dl{align-items:stretch;grid-template-columns:37% minmax(0,1fr)}
+.cr-lpr2-sheet .cr-lpr2-meta dt,.cr-lpr2-sheet .cr-lpr2-meta dd{min-width:0;align-self:stretch;box-sizing:border-box;border-bottom:1px solid #d7e1eb}
+.cr-lpr2-sheet .cr-lpr2-meta dt{display:flex;align-items:center}
+.cr-lpr2-sheet .cr-lpr2-meta dd{display:flex;align-items:center}
+.cr-lpr2-fit-meta-text{display:block;width:100%;min-width:0;font-size:18px;line-height:1.25;overflow-wrap:anywhere;white-space:normal}
+/* Explicit add/edit label. Export strips this control only, not saved note text. */
+.cr-lpr2-sheet .cr-lpr2-note-add{display:flex;align-items:center;justify-content:center;gap:5px;min-height:32px;flex-shrink:0;margin:0 8px 7px;padding:4px 2px;border:1px dashed #92abc2;border-radius:5px;background:#e2edf8;color:#17456f;font-family:inherit;font-size:15px;font-weight:700;line-height:1.2;cursor:pointer;box-shadow:none}
+.cr-lpr2-sheet .cr-lpr2-note-add:hover{background:#d2e5f7;border-color:#287bb8}
+.cr-lpr2-sheet .cr-lpr2-note-add:focus-visible{outline:3px solid #287bb8;outline-offset:1px}
+.cr-lpr2-sheet .cr-lpr2-side-note{margin:0 9px 6px}
+/* Five timeline entries per row. Each dot shares a fixed y coordinate with both line segments. */
+.cr-lpr2-sheet .cr-lpr2-timeline{gap:12px;align-items:stretch}
+.cr-lpr2-sheet .cr-lpr2-timeline-title{flex:0 0 212px;gap:10px;padding:10px 6px;line-height:1.16;font-size:23px}
+.cr-lpr2-sheet .cr-lpr2-timeline-title>svg{flex-shrink:0}
+.cr-lpr2-timeline-title>span{display:flex;flex-direction:column;gap:3px;white-space:nowrap}
+.cr-lpr2-sheet .cr-lpr2-timeline-track{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px 0;align-items:stretch}
+.cr-lpr2-sheet .cr-lpr2-timeline-node{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:0;min-width:0;padding:25px 5px 0;position:relative;box-sizing:border-box}
+.cr-lpr2-sheet .cr-lpr2-timeline-node:before,.cr-lpr2-sheet .cr-lpr2-timeline-node:after{content:'';position:absolute;top:9px;height:3px;background:#84add1;z-index:0}
+.cr-lpr2-sheet .cr-lpr2-timeline-node:before{left:0;right:50%}
+.cr-lpr2-sheet .cr-lpr2-timeline-node:after{left:50%;right:0}
+.cr-lpr2-sheet .cr-lpr2-timeline-node:nth-child(5n+1):before{display:none}
+.cr-lpr2-sheet .cr-lpr2-timeline-node:nth-child(5n):after,.cr-lpr2-sheet .cr-lpr2-timeline-node:last-child:after{display:none}
+.cr-lpr2-sheet .cr-lpr2-timeline-node i{position:absolute;top:3px;left:calc(50% - 7px);width:15px;height:15px;border-radius:50%;background:#075b9e;z-index:1}
+.cr-lpr2-sheet .cr-lpr2-timeline-node>div{width:auto;box-sizing:border-box;flex:1;padding:8px 10px;gap:3px;font-size:17px;line-height:1.25;overflow-wrap:anywhere}
+.cr-lpr2-sheet .cr-lpr2-timeline-node strong{font-size:21px}
+/* Fit to available width at all times; vertical page scrolling remains available. */
+.cr-lpr2-viewport{overflow-x:hidden;overflow-y:visible}
+
+/* CCTV_LPR_HEADER_DESIGN_V1: shared by preview and image export */
+.cr-lpr2-sheet .cr-lpr2-head {
+  /* The logo column starts at the report edge; divider stays at 180px. */
+  padding-left: 0;
+  grid-template-columns: 180px minmax(0,1fr) 375px 330px;
+}
+.cr-lpr2-sheet .cr-lpr2-head-icon {
+  justify-content: center;
+  padding-left: 0;
+}
+.cr-lpr2-sheet .cr-lpr2-head-icon img {
+  margin: 0;
+  width: 128px;
+  height: 128px;
+  object-fit: contain;
+}
+.cr-lpr2-sheet .cr-lpr2-count {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 82px minmax(0,1fr);
+  align-items: center;
+  gap: 19px;
+  min-height: 112px;
+  padding: 13px 19px;
+  background: #123e69;
+  border: 1px solid #6496c1;
+  border-left: 5px solid #62b8ed;
+  border-radius: 18px;
+  text-align: left;
+}
+.cr-lpr2-sheet .cr-lpr2-count-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 82px;
+  height: 82px;
+  box-sizing: border-box;
+  border: 1px solid #477eac;
+  border-radius: 15px;
+  background: #205580;
+  color: #d6efff;
+}
+.cr-lpr2-sheet .cr-lpr2-count-content {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.cr-lpr2-sheet .cr-lpr2-count-label {
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 600;
+  color: #d8ebff;
+}
+.cr-lpr2-sheet .cr-lpr2-count strong {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  line-height: 1.05;
+  color: #ffdf4d;
+}
+.cr-lpr2-sheet .cr-lpr2-count-number {
+  font-size: 54px;
+  line-height: 1.05;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.cr-lpr2-sheet .cr-lpr2-count-unit {
+  font-size: 25px;
+  font-weight: 600;
+  color: #eef6ff;
+}
+
+/* CCTV_LPR_LOGO_CENTER_V1 */
+
+/* CCTV_LPR_SAVE_COPY_IMAGE_V1 */
+.cr-lpr2-image-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:12px 0 6px}
+.cr-lpr2-image-toolbar .cr-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:9px;margin:0}
+.cr-lpr2-image-toolbar .cr-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:9px 14px;white-space:normal}
+.cr-lpr2-image-toolbar .cr-lpr2-copy-button:not(:disabled){background:#173855;border-color:#517ca1;color:#dceeff}
+.cr-lpr2-image-toolbar .cr-lpr2-copy-button:not(:disabled):hover{background:#204b70}
+.cr-lpr2-copy-notice{color:#86efac;font-size:13px;margin:5px 0 8px;overflow-wrap:anywhere}
+.cr-lpr2-copy-pages{display:flex;align-items:center;justify-content:flex-end;gap:9px;flex-wrap:wrap;margin:5px 0 9px}
+.cr-lpr2-copy-pages label{display:flex;align-items:center;gap:8px;color:#b9cbe0;font-size:13px}
+.cr-lpr2-copy-pages select{min-width:110px}
+
+/* CCTV_LPR_TOOLBAR_ALIGN_V1 — preview controls only */
+.cr-lpr2-preview-tools.cr-lpr2-image-toolbar {
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 12px 0 0;
+}
+.cr-lpr2-image-toolbar .cr-lpr2-toolbar-info {
+  flex: 1 1 300px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.cr-lpr2-toolbar-info > .cr-muted { margin: 0; }
+.cr-lpr2-preview-tools.cr-lpr2-image-toolbar > .cr-actions {
+  flex: 0 1 auto;
+  margin: 0 0 0 auto;
+  align-items: stretch;
+  justify-content: flex-end;
+  gap: 9px;
+  max-width: 100%;
+}
+.cr-lpr2-preview-tools.cr-lpr2-image-toolbar > .cr-actions > .cr-btn {
+  box-sizing: border-box;
+  width: 164px;
+  min-width: 0;
+  height: 40px;
+  min-height: 40px;
+  padding: 8px 10px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.cr-lpr2-image-toolbar + .cr-lpr2-viewport { margin-top: 7px; }
+@media (max-width: 520px) {
+  .cr-lpr2-preview-tools.cr-lpr2-image-toolbar > .cr-actions {
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+  }
+  .cr-lpr2-preview-tools.cr-lpr2-image-toolbar > .cr-actions > .cr-btn {
+    width: 100%;
+    white-space: normal;
+  }
+}
