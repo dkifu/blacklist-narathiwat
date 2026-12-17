@@ -714,7 +714,8 @@
 .cr-line-kv{display:grid;grid-template-columns:40% 1fr;gap:8px;font-size:13px}
 .cr-line-kv span{color:#64748b;font-size:12px}.cr-line-kv b{text-align:right;overflow-wrap:anywhere;font-weight:500}
 .cr-line-preview-images{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-.cr-line-preview-images img{width:100%;aspect-ratio:4/3;object-fit:contain;background:#e5e7eb;border-radius:5px}
+.cr-line-preview-images img{width:100%;aspect-ratio:4/3;object-fit:cover;background:#e5e7eb;border-radius:5px}
+.cr-line-preview-images > :last-child:nth-child(odd){grid-column:1 / -1}
 .cr-line-consent{display:grid;gap:10px;padding:12px;border:1px solid #42546a;border-radius:8px;color:#dce7f4}
 .cr-line-consent small{color:#f3d393;font-size:12px}
 .cr-line-consent select{background:#162338;color:#e8eef6;border:1px solid #42546a;border-radius:6px;padding:6px}
