@@ -11,6 +11,8 @@ import Section01Editor from './monthly/Section01Editor'
 import Section02Editor from './monthly/Section02Editor'
 import Section03Editor from './monthly/Section03Editor'
 import Section04Editor from './monthly/Section04Editor'
+import { isRepairAutoMonth, loadRepairReviews } from './monthly/RepairAutoReport'
+
 import Section05Editor from './monthly/Section05Editor'
 import Section06Editor from './monthly/Section06Editor'
 import Section07Editor from './monthly/Section07Editor'
@@ -470,6 +472,32 @@ function MonthlyReport({ profile }) {
   }, [selectedCenterId, month, year])
 
   // SECTION12_MONTHLY_COMPLETE_V1: status-only RPC; no access to other centers' cases.
+  // MONTHLY_REPAIR_AUTO_V1: only explicit confirmation makes 04/05 complete.
+  const repairAutoStatus = isRepairAutoMonth(year,month)
+  const repairStatusKey = `${profile?.id || ''}:${selectedCenterId}:${year}:${month}`
+  const [repairMonthStatus,setRepairMonthStatus] = useState(null)
+  useEffect(()=>{
+    let live=true,busy=false
+    setRepairMonthStatus(null)
+    if(!repairAutoStatus || !profile?.id || !selectedCenterId)return()=>{live=false}
+    const refresh=async()=>{
+      if(!live||busy)return
+      busy=true
+      try{
+        const scope=isAdmin||isSupervisor||(isCenter&&Number(profile?.center_id)===10)?10:Number(profile?.center_id)
+        const rows=await loadRepairReviews(year,month,scope)
+        if(live)setRepairMonthStatus({key:repairStatusKey,byKey:Object.fromEntries(rows.map(r=>[`${r.center_id}:${r.section_no}`,r.confirmed===true])),error:''})
+      }catch(e){if(live)setRepairMonthStatus({key:repairStatusKey,byKey:{},error:e.message||'ตรวจสอบสถานะ 04–05 ไม่สำเร็จ'})}
+      finally{busy=false}
+    }
+    refresh()
+    const timer=window.setInterval(refresh,60000)
+    window.addEventListener('focus',refresh)
+    window.addEventListener('vss-monthly-repair-review-change',refresh)
+    return()=>{live=false;window.clearInterval(timer);window.removeEventListener('focus',refresh);window.removeEventListener('vss-monthly-repair-review-change',refresh)}
+  },[repairAutoStatus,repairStatusKey,sctRefresh,role,profile?.center_id])
+  const repairStatus=repairMonthStatus?.key===repairStatusKey?repairMonthStatus:null
+  const repairComplete=(cid,sec)=>repairStatus?.byKey?.[`${Number(cid)}:${Number(sec)}`]===true
   const s12AutoStatus = isSection12AutoMonth(year, month)
   const s12StatusKey = `${profile?.id || ''}:${year}:${month}`
   useEffect(() => {
@@ -500,7 +528,9 @@ function MonthlyReport({ profile }) {
     return () => { live = false; window.clearInterval(timer); window.removeEventListener('focus',refresh) }
   }, [s12AutoStatus, s12StatusKey, selectedCenterId, sctRefresh])
   const s12Status = s12MonthStatus?.key === s12StatusKey ? s12MonthStatus : null
-  const hasStatusSection = (entry, id) => id === 12 && s12AutoStatus
+  const hasStatusSection = (entry, id) => repairAutoStatus && (id === 4 || id === 5)
+    ? repairComplete(entry?.center?.id,id)
+    : id === 12 && s12AutoStatus
     ? s12Status?.byCenter?.[Number(entry?.center?.id)]?.complete === true
     : sctHasSection(entry, id)
   const s12StatusTitle = centerId => {
@@ -872,6 +902,11 @@ function MonthlyReport({ profile }) {
       : s12Status?.byCenter?.[Number(selectedCenterId)]?.complete === true
     if (complete) savedSectionIdSet.add(12)
   }
+  if(repairAutoStatus) for(const sec of [4,5]){
+    savedSectionIdSet.delete(sec)
+    const complete=isSctMode?SCT_STATUS_CENTERS.every(c=>repairComplete(c.id,sec)):repairComplete(selectedCenterId,sec)
+    if(complete)savedSectionIdSet.add(sec)
+  }
   const sctDetailEntry = sctEntries.find(entry =>
     String(entry.center.id) === String(sctDetailCenterId)
   )
@@ -903,6 +938,12 @@ function MonthlyReport({ profile }) {
   // Never treat loading or permission errors as zero-completeness.
   const sctSectionProgress = sectionId => {
     const total = SCT_STATUS_CENTERS.length
+    if (repairAutoStatus && (sectionId===4 || sectionId===5)) {
+      if(!repairStatus)return {label:`…/${total}`,state:'pending',title:'กำลังตรวจสอบสถานะยืนยันรายงาน'}
+      if(repairStatus.error)return {label:`?/${total}`,state:'unknown',title:repairStatus.error}
+      const n=SCT_STATUS_CENTERS.filter(c=>repairComplete(c.id,sectionId)).length
+      return {label:`${n}/${total}`,state:n===total?'complete':'missing',title:n===total?'ยืนยันครบทุกศูนย์':`รอยืนยัน ${total-n} ศูนย์`}
+    }
     if (sectionId === 12 && s12AutoStatus) {
       if (!s12Status) return { label:`…/${total}`, state:'pending', title:'กำลังตรวจสอบหัวข้อ 12' }
       if (s12Status.error) return { label:`?/${total}`, state:'unknown', title:s12Status.error }
@@ -1663,7 +1704,7 @@ function MonthlyReport({ profile }) {
                       setEditMode(false)
                     }}>
                     <span>{sctSectionLabel(section.id)} {section.title}</span>
-                    <b>{section.id===12 && s12AutoStatus && !s12Status ? 'กำลังตรวจสอบ' : section.id===12 && s12AutoStatus && s12Status?.error ? 'ตรวจสอบไม่ได้' : hasStatusSection(entry, section.id) ? 'มีข้อมูล' : 'ยังไม่ครบ'}</b>
+                    <b>{repairAutoStatus && (section.id===4 || section.id===5) ? (!repairStatus ? 'กำลังตรวจสอบ' : repairStatus.error || typeof repairStatus.byKey?.[`${entry.center.id}:${section.id}`]!=='boolean' ? 'ตรวจสอบไม่ได้' : repairComplete(entry.center.id,section.id) ? 'ยืนยันแล้ว' : 'รอยืนยัน') : section.id===12 && s12AutoStatus && !s12Status ? 'กำลังตรวจสอบ' : section.id===12 && s12AutoStatus && s12Status?.error ? 'ตรวจสอบไม่ได้' : hasStatusSection(entry, section.id) ? 'มีข้อมูล' : 'ยังไม่ครบ'}</b>
                   </button>)}
                 </div>}
               </div>
@@ -1711,6 +1752,7 @@ function MonthlyReport({ profile }) {
                 savedSectionIdSet.has(section.id)
                   ? 'has-data'
                   : '',
+                repairAutoStatus && (section.id===4 || section.id===5) && !savedSectionIdSet.has(section.id) ? 's12-month-incomplete' : '',
                 section.id===12 && s12AutoStatus && !savedSectionIdSet.has(12) ? (!s12Status || s12Status.error ? 's12-month-unknown' : 's12-month-incomplete') : '',
                 // SCT_MONTHLY_SIDEBAR_SCT_ONLY_V3 — sidebar badge only in ศปก.ตร.สน. mode
                 isSctMode && section.id !== 1

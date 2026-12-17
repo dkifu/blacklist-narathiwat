@@ -10,6 +10,7 @@ import {
 import html2canvas from 'html2canvas'
 import { supabase } from '../../lib/supabase'
 import './Section05Editor.css'
+import { isRepairAutoMonth, RepairAutoReport, RepairReviewPanel } from './RepairAutoReport'
 
 const PAPER_WIDTH = 1120
 const PAPER_HEIGHT = 792
@@ -613,7 +614,7 @@ function Section05StatusTable({ items, totalFailures }) {
   )
 }
 
-export default forwardRef(function Section05Editor({
+const Section05Original = forwardRef(function Section05Editor({
   report,
   center,
   month,
@@ -621,12 +622,13 @@ export default forwardRef(function Section05Editor({
   canEdit = false,
   onDataChange,
   sctAggregate,
+  autoReview,
 }, ref) {
   const previewRef = useRef(null)
   const paperRef = useRef(null)
   const [previewScale, setPreviewScale] = useState(1)
   const [items, setItems] = useState(getEmptyItems)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(!!autoReview)
   const [loadError, setLoadError] = useState('')
   const [rowExists, setRowExists] = useState(false)
   const [hasStoredItems, setHasStoredItems] = useState(false)
@@ -790,6 +792,7 @@ export default forwardRef(function Section05Editor({
   }
 
   const captureSection05 = async () => {
+    if(autoReview?.hasUnconfirmedAdjustments) throw new Error("มีค่าปรับปรุงหัวข้อ 05 ที่ยังไม่ยืนยัน")
     const node = paperRef.current
     if (loading || loadError || !node) {
       throw new Error('หน้ารายงานหัวข้อ 05 ยังไม่พร้อม')
@@ -850,7 +853,7 @@ export default forwardRef(function Section05Editor({
 
   useImperativeHandle(ref, () => ({
     isReady: () => !loading && !loadError && !!center?.id,
-    hasData: () => !loading && !loadError && reportMatchesSelection && hasStoredItems,
+    hasData: () => !loading && !loadError && (autoReview || reportMatchesSelection) && hasStoredItems,
     exportPdfPages: async () => [{
       orientation: 'landscape',
       dataUrl: await captureSection05(),
@@ -859,7 +862,8 @@ export default forwardRef(function Section05Editor({
 
   return (
     <div className={`section05-editor ${canEdit ? 'section05-editing' : ''}`}>
-      {canEdit && (
+      {canEdit && autoReview && <RepairReviewPanel autoReview={autoReview} section={5} year={year} centerId={center?.id} exportAction={downloadSection05Png} exportDisabled={exportingPng || saving || loading || !!loadError}/>}
+      {canEdit && !autoReview && (
         <aside className="section05-panel">
           <div className="section05-panel-head">
             <span>หัวข้อ 05</span>
@@ -996,4 +1000,11 @@ export default forwardRef(function Section05Editor({
       </div>
     </div>
   )
+})
+
+
+// MONTHLY_REPAIR_AUTO_V1: legacy months retain their original editor.
+export default forwardRef(function Section05Editor(props,ref) {
+  if (!isRepairAutoMonth(props.year,props.month)) return <Section05Original {...props} ref={ref}/>
+  return <RepairAutoReport editor={Section05Original} editorRef={ref} section={5} {...props}/>
 })

@@ -9,6 +9,7 @@ import {
 import html2canvas from 'html2canvas'
 import { supabase } from '../../lib/supabase'
 import './Section04Editor.css'
+import { isRepairAutoMonth, RepairAutoReport, RepairReviewPanel } from './RepairAutoReport'
 
 const PAPER_WIDTH = 1120
 const PAPER_HEIGHT = 792
@@ -103,9 +104,10 @@ const REPAIR_FIELDS = [
 
 
 
+// SECTION04_ZERO_DISPLAY_V1: missing values display as zero; future months stay blank.
 const formatRepairValue = value =>
   value == null
-    ? '—'
+    ? '0'
     : Number(value).toLocaleString('th-TH')
 
 const sumRows = (rows, key) => {
@@ -397,7 +399,7 @@ function Section04Chart({ rows }) {
 
 
 
-export default forwardRef(function Section04Editor({
+const Section04Original = forwardRef(function Section04Editor({
   report,
   center,
   month,
@@ -405,6 +407,7 @@ export default forwardRef(function Section04Editor({
   canEdit = false,
   onDataChange,
   sctAggregate,
+  autoReview,
 }, ref) {
 
   const previewRef = useRef(null)
@@ -415,7 +418,7 @@ export default forwardRef(function Section04Editor({
         EMPTY_REPAIR_ROWS
     )
     
-    const [loadingRows, setLoadingRows] = useState(false)
+    const [loadingRows, setLoadingRows] = useState(!!autoReview)
     const [loadError, setLoadError] = useState('')
 
     
@@ -437,7 +440,7 @@ export default forwardRef(function Section04Editor({
     const today = new Date()
 
     const editableMonthCount =
-    calendarYear < today.getFullYear()
+    autoReview ? autoReview.visibleCount : calendarYear < today.getFullYear()
         ? 12
         : calendarYear === today.getFullYear()
         ? today.getMonth()
@@ -717,6 +720,7 @@ if (annualUpdatedAt) {
 }
 
 const captureSection04 = async () => {
+  if(autoReview?.hasUnconfirmedAdjustments) throw new Error("มีค่าปรับปรุงหัวข้อ 04 ที่ยังไม่ยืนยัน")
   const node = paperRef.current
 
   if (loadingRows || loadError || !node) {
@@ -832,7 +836,8 @@ useImperativeHandle(ref, () => ({
 return (
   <div className={`section04-editor ${canEdit ? 'section04-editing' : ''}`}>
 
-    {canEdit && (
+    {canEdit && autoReview && <RepairReviewPanel autoReview={autoReview} section={4} year={year} centerId={center?.id} exportAction={downloadSection04Png} exportDisabled={exportingPng || savingRows || loadingRows || !!loadError}/>}
+    {canEdit && !autoReview && (
       <aside className="section04-panel">
 
         <div className="section04-panel-head">
@@ -1107,4 +1112,11 @@ return (
       </div>
     </div>
   )
+})
+
+
+// MONTHLY_REPAIR_AUTO_V1: legacy months retain their original editor.
+export default forwardRef(function Section04Editor(props,ref) {
+  if (!isRepairAutoMonth(props.year,props.month)) return <Section04Original {...props} ref={ref}/>
+  return <RepairAutoReport editor={Section04Original} editorRef={ref} section={4} {...props}/>
 })
