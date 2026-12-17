@@ -128,6 +128,22 @@ async function optimizePhoto(file) {
 // PDF -> OPTIMIZED IMAGES
 // ========================================
 
+// SECTION09_PDF_FIRST_TWO_V1
+function s09Error(err) {
+  console.warn('Section09 diagnostic:', err)
+  const raw = String(err?.message || err || '')
+  if (/password|encrypted/i.test(raw)) return 'PDF มีรหัสผ่าน กรุณาใช้ไฟล์ที่เปิดอ่านได้'
+  if (/invalid pdf|invalidpdf|missing pdf|formaterror|pdf structure/i.test(raw)) return 'ไฟล์ PDF ไม่ถูกต้องหรือเสียหาย กรุณาตรวจสอบไฟล์ต้นฉบับ'
+  if (/row.level security|permission denied|not authorized|forbidden/i.test(raw)) return 'ไม่มีสิทธิ์เข้าถึงข้อมูลหรือไฟล์ของศูนย์นี้'
+  if (/failed to fetch|networkerror|network request|timeout|timed out/i.test(raw)) return 'ติดต่อเซิร์ฟเวอร์ไม่สำเร็จ กรุณาตรวจสอบเครือข่ายและเปิดรายงานใหม่ก่อนลองอีกครั้ง'
+  if (/payload too large|file.*too large|size limit/i.test(raw)) return 'ไฟล์ภาพมีขนาดเกินที่ระบบจัดเก็บรองรับ'
+  if (/object not found|not found/i.test(raw)) return 'ไม่พบไฟล์หรือข้อมูลที่ต้องการ กรุณาตรวจสอบไฟล์ต้นฉบับ'
+  if (/[\u0e00-\u0e7f]/.test(raw)) return raw
+  return 'ดำเนินการไม่สำเร็จ กรุณาตรวจสอบข้อมูลและติดต่อผู้ดูแลระบบหากยังพบปัญหา'
+}
+const s09LongPdf = item => Number(item?.pdf_page_count || 0) > 2
+const s09PdfNeedsReview = item => s09LongPdf(item) && !item.pdf_reviewed_at
+
 async function pdfToImages(pdfBytes) {
   const task = pdfjs.getDocument({
     data: pdfBytes,
@@ -136,18 +152,14 @@ async function pdfToImages(pdfBytes) {
   const pdf = await task.promise
 
   try {
-    if (
-      pdf.numPages < 1 ||
-      pdf.numPages > 2
-    ) {
-      throw new Error(
-        `ใบคำร้องต้องมี PDF 1–2 หน้า (พบ ${pdf.numPages} หน้า)`
-      )
+    if (pdf.numPages < 1) {
+      throw new Error('ไม่พบหน้าเอกสารใน PDF ใบคำร้อง')
     }
+    const totalPages = pdf.numPages
 
     const images = []
 
-    for (let i = 1; i <= pdf.numPages; i++) {
+    for (let i = 1; i <= Math.min(totalPages, 2); i++) {
       const page = await pdf.getPage(i)
 
       const base = page.getViewport({
@@ -192,7 +204,7 @@ async function pdfToImages(pdfBytes) {
       page.cleanup()
     }
 
-    return images
+    return { images, totalPages }
     } finally {
         await task.destroy()
     }
@@ -509,6 +521,8 @@ const Section09Editor = forwardRef(
     const [busy, setBusy] = useState(false)
 
     const [message, setMessage] = useState('')
+    const [fileIssue, setFileIssue] = useState(null)
+    const [previewIdentity, setPreviewIdentity] = useState('')
     const [progress, setProgress] = useState('')
 
     const [scale, setScale] = useState(1)
@@ -618,6 +632,8 @@ const Section09Editor = forwardRef(
 
       setReady(false)
       setCases([])
+      setFileIssue(null)
+      setPreviewIdentity('')
       setPreview({})
       setSelectedId(null)
       setOpenedId(null)
@@ -653,7 +669,7 @@ const Section09Editor = forwardRef(
         if (!active) return
 
         if (error) {
-          setMessage(error.message)
+          setMessage(s09Error(error))
         } else {
           const items = data?.cases || []
 
@@ -683,16 +699,20 @@ const Section09Editor = forwardRef(
       let active = true
 
       setPreview({})
+      setPreviewIdentity('')
 
       if (selected?.paths) {
         loadImages(selected.paths)
           .then(urls => {
-            if (active) setPreview(urls)
+            if (active) {
+              setPreview(urls)
+              setPreviewIdentity(JSON.stringify([selected.id, selected.paths.doc1, selected.paths.doc2]))
+            }
           })
           .catch(err => {
             if (active) {
               setMessage(
-                `โหลดภาพไม่สำเร็จ: ${err.message}`
+                `โหลดภาพไม่สำเร็จ: ${s09Error(err)}`
               )
             }
           })
@@ -790,7 +810,7 @@ const Section09Editor = forwardRef(
           )
 
           setMessage(
-            'บันทึกแล้ว แต่ลบภาพเก่าบางไฟล์ไม่สำเร็จ กรุณาตรวจ Storage'
+            'บันทึกแล้ว แต่ลบภาพเก่าบางไฟล์ไม่สำเร็จ กรุณาแจ้งผู้ดูแลระบบตรวจสอบพื้นที่จัดเก็บ'
           )
         }
       } catch (err) {
@@ -844,6 +864,7 @@ const Section09Editor = forwardRef(
           
             // PDF อาจไม่มีในบางเคส
             let docs = []
+            let pdfPageCount = null
 
             if (group.pdf) {
             const pdfBlob = await group.pdf.getBlob()
@@ -854,11 +875,13 @@ const Section09Editor = forwardRef(
                 )
             }
 
-            docs = await pdfToImages(
-                new Uint8Array(
-                await pdfBlob.arrayBuffer()
-                )
-            )
+            try {
+              const rendered = await pdfToImages(new Uint8Array(await pdfBlob.arrayBuffer()))
+              docs = rendered.images
+              pdfPageCount = rendered.totalPages
+            } catch (err) {
+              throw new Error(`เคส ${group.title} · ${group.pdf.fileName}: ${s09Error(err)}`)
+            }
             }
 
             // ภาพ CCTV อาจมี 0, 1 หรือ 2 ภาพ
@@ -914,6 +937,8 @@ const Section09Editor = forwardRef(
             id: crypto.randomUUID(),
             title: group.title,
             paths,
+            pdf_page_count: pdfPageCount,
+            pdf_reviewed_at: null,
           })
         }
 
@@ -929,11 +954,11 @@ const Section09Editor = forwardRef(
         item => getMissingSlots(item).length > 0
         ).length
 
+        const needsReview = nextCases.filter(s09PdfNeedsReview).length
         setMessage(
-        `นำเข้าสำเร็จ ${nextCases.length} เคส` +
-        (incomplete
-            ? ` • มี ${incomplete} เคสที่ต้องเติมไฟล์`
-            : ' • ไฟล์ครบทุกเคส')
+          `นำเข้าสำเร็จ ${nextCases.length} เคส` +
+          (incomplete ? ` • มี ${incomplete} เคสที่ต้องเติมไฟล์` : ' • ไฟล์ครบทุกเคส') +
+          (needsReview ? ` • มี ${needsReview} เคสที่ PDF เกิน 2 หน้า กรุณาตรวจสอบหน้าแรกและหน้าที่ 2` : '')
         )
 
 
@@ -943,7 +968,7 @@ const Section09Editor = forwardRef(
 
       } catch (err) {
         setMessage(
-          `นำเข้า ZIP ไม่สำเร็จ: ${err.message}`
+          `นำเข้า ZIP ไม่สำเร็จ: ${s09Error(err)}`
         )
 
         if (uploaded.length) {
@@ -977,7 +1002,7 @@ const Section09Editor = forwardRef(
         await commit(cases, false)
       } catch (err) {
         setMessage(
-          `บันทึกไม่สำเร็จ: ${err.message}`
+          `บันทึกไม่สำเร็จ: ${s09Error(err)}`
         )
       } finally {
         setBusy(false)
@@ -987,6 +1012,19 @@ const Section09Editor = forwardRef(
     // ====================================
     // REPLACE PDF / CCTV IMAGE
     // ====================================
+
+    async function acknowledgePdf(item) {
+      if (!canEdit || busy || !s09PdfNeedsReview(item)) return
+      if (!window.confirm('ยืนยันว่าได้ตรวจสอบ PDF หน้า 1 และ 2 ที่แสดงในรายงานแล้ว?')) return
+      setBusy(true)
+      setMessage('')
+      try {
+        await commit(cases.map(c => c.id === item.id ? {...c, pdf_reviewed_at: new Date().toISOString()} : c), false)
+        setMessage('บันทึกผลตรวจสอบ PDF สองหน้าแรกแล้ว')
+      } catch (err) {
+        setMessage(`บันทึกผลตรวจสอบ PDF ไม่สำเร็จ: ${s09Error(err)}`)
+      } finally { setBusy(false) }
+    }
 
     async function replaceFile(
       caseId,
@@ -1001,6 +1039,7 @@ const Section09Editor = forwardRef(
 
       setBusy(true)
       setMessage('')
+      setFileIssue(null)
 
       const uploaded = []
 
@@ -1020,6 +1059,7 @@ const Section09Editor = forwardRef(
         const paths = {
           ...item.paths,
         }
+        let pdfMeta = {}
 
         if (slot === 'pdf') {
           if (
@@ -1037,11 +1077,9 @@ const Section09Editor = forwardRef(
             )
           }
 
-          const docs = await pdfToImages(
-            new Uint8Array(
-              await file.arrayBuffer()
-            )
-          )
+          const rendered = await pdfToImages(new Uint8Array(await file.arrayBuffer()))
+          const docs = rendered.images
+          pdfMeta = {pdf_page_count: rendered.totalPages, pdf_reviewed_at: null}
 
           paths.doc1 = await upload(
             docs[0],
@@ -1095,7 +1133,7 @@ const Section09Editor = forwardRef(
 
         const next = cases.map(c =>
           c.id === caseId
-            ? { ...c, paths }
+            ? { ...c, paths, ...pdfMeta }
             : c
         )
 
@@ -1107,11 +1145,18 @@ const Section09Editor = forwardRef(
 
         setSelectedId(caseId)
         setOpenedId(caseId)
+        if (slot === 'pdf' && Number(pdfMeta.pdf_page_count) > 2) {
+          setMessage(`PDF มี ${pdfMeta.pdf_page_count} หน้า ระบบใช้เฉพาะ 2 หน้าแรก กรุณาตรวจสอบเอกสาร`)
+        }
 
       } catch (err) {
-        setMessage(
-          `เปลี่ยนไฟล์ไม่สำเร็จ: ${err.message}`
-        )
+        const label = slot === 'pdf' ? 'ใบคำร้อง PDF' : slot === 'cctv1' ? 'ภาพ CCTV ที่ 1' : 'ภาพ CCTV ที่ 2'
+        const detail = `${label} · ${file.name}: ${s09Error(err)}`
+        setFileIssue({caseId, slot, detail})
+        setOpenedId(caseId)
+        setSelectedId(caseId)
+        setMessage(`เปลี่ยนไฟล์ไม่สำเร็จ: ${detail}`)
+        requestAnimationFrame(() => document.getElementById(`s09-file-${caseId}-${slot}`)?.scrollIntoView({block:'center', behavior:'smooth'}))
 
         if (uploaded.length) {
           try {
@@ -1311,8 +1356,10 @@ const Section09Editor = forwardRef(
                         <small className="s09-case-complete">
                         ✓ ไฟล์ครบ
                         </small>
-                    )}
-                    </span>
+                     )}
+                     {s09PdfNeedsReview(item) && <small className="s09-pdf-warning-inline">⚠ PDF {item.pdf_page_count} หน้า · รอตรวจสอบ 2 หน้าแรก</small>}
+                     {s09LongPdf(item) && !s09PdfNeedsReview(item) && <small className="s09-case-complete">✓ ตรวจสอบ PDF 2 หน้าแรกแล้ว</small>}
+                     </span>
 
                   <i>
                     {openedId === item.id
@@ -1355,8 +1402,9 @@ const Section09Editor = forwardRef(
                       บันทึกชื่อเหตุการณ์
                     </button>
 
-                    <label className="s09-file-label">
-                      เปลี่ยน PDF (1–2 หน้า)
+                    <label id={`s09-file-${item.id}-pdf`} className={`s09-file-label ${fileIssue?.caseId===item.id && fileIssue?.slot==='pdf' ? 's09-file-error' : ''}`}>
+                      เปลี่ยน PDF (ใช้ 2 หน้าแรก)
+                      {fileIssue?.caseId===item.id && fileIssue?.slot==='pdf' && <small role="alert">{fileIssue.detail}</small>}
 
                       <input
                         type="file"
@@ -1382,10 +1430,12 @@ const Section09Editor = forwardRef(
                       'cctv2',
                     ].map((slot, n) => (
                       <label
-                        className="s09-file-label"
+                        id={`s09-file-${item.id}-${slot}`}
+                        className={`s09-file-label ${fileIssue?.caseId===item.id && fileIssue?.slot===slot ? 's09-file-error' : ''}`}
                         key={slot}
                       >
                         เปลี่ยนภาพ CCTV {n + 1}
+                        {fileIssue?.caseId===item.id && fileIssue?.slot===slot && <small role="alert">{fileIssue.detail}</small>}
 
                         <input
                           type="file"
@@ -1459,6 +1509,15 @@ const Section09Editor = forwardRef(
               </div>
             </nav>
           )}
+        {s09LongPdf(selected) && (
+          <div className={`s09-pdf-review ${s09PdfNeedsReview(selected) ? 's09-pdf-review-pending' : 's09-pdf-review-ok'}`} role="status">
+            <div>
+              <strong>{s09PdfNeedsReview(selected) ? '⚠ กรุณาตรวจสอบใบคำร้อง PDF' : '✓ ตรวจสอบใบคำร้องแล้ว'}</strong>
+              <span>PDF ต้นฉบับมี {selected.pdf_page_count} หน้า รายงานแสดงเฉพาะหน้า 1 และ 2</span>
+            </div>
+            {canEdit && s09PdfNeedsReview(selected) && <button type="button" disabled={busy || !preview.doc1 || !preview.doc2 || previewIdentity !== JSON.stringify([selected.id, selected.paths.doc1, selected.paths.doc2])} onClick={() => acknowledgePdf(selected)}>ยืนยันตรวจสอบ 2 หน้าแรก</button>}
+          </div>
+        )}
         <section
           className="s09-preview"
           ref={previewWrapRef}
@@ -1499,7 +1558,7 @@ const Section09Editor = forwardRef(
                 <h4>02 — ข้อมูลในแต่ละเคส</h4>
 
                 <ul>
-                    <li>PDF ใบคำร้อง 1 ไฟล์ (1–2 หน้า)</li>
+                    <li>PDF ใบคำร้อง 1 ไฟล์ (มากกว่า 2 หน้าได้ โดยใช้ 2 หน้าแรกและแจ้งเตือนให้ตรวจสอบ)</li>
                     <li>ภาพ CCTV ไม่เกิน 2 ภาพ</li>
                     <li>ชื่อ PDF ใช้เป็นชื่อเหตุการณ์</li>
                     <li>ชื่อภาพตั้งอะไรก็ได้ ไม่จำกัดลำดับ</li>
@@ -1539,7 +1598,7 @@ const Section09Editor = forwardRef(
 
             <div className="s09-guide-footer">
                 <span>✓ 1 โฟลเดอร์ = 1 เคส</span>
-                <span>✓ PDF 1–2 หน้า</span>
+                <span>✓ PDF ใช้ไม่เกิน 2 หน้าแรก</span>
                 <span>✓ แก้ไขข้อมูลหลังอัปโหลดได้</span>
             </div>
             </div>
@@ -1593,5 +1652,228 @@ const Section09Editor = forwardRef(
   }
 )
 
-export default Section09Editor
+// SECTION09_AUTO_LIVE_V1 — December 2569 onward, never calls legacy write RPC.
+const s09AutoCenters = {1:'นราธิวาส',2:'ปัตตานี',4:'หาดใหญ่',7:'ตากใบ',8:'สุไหง-โกลก',9:'เบตง'}
+const s09AutoEnabled = (year, month) => {
+  const y = Number(year), m = Number(month)
+  return Number.isInteger(y) && Number.isInteger(m) && m >= 1 && m <= 12 && (y >= 2400 ? y - 543 : y) * 12 + m >= 2026 * 12 + 12
+}
+const s09BuddhistYear = y => Number(y) >= 2400 ? Number(y) : Number(y) + 543
+const s09AutoMissing = row => [
+  !row.pdf_file_id && (Number(row.pdf_count) > 1 ? 'ยังไม่ได้เลือก PDF ใบคำร้อง' : 'ไม่มีไฟล์ PDF ใบคำร้อง'),
+  !row.image1_file_id && 'ยังไม่ได้เลือกภาพที่ 1',
+  !row.image2_file_id && 'ยังไม่ได้เลือกภาพที่ 2',
+].filter(Boolean)
+const s09SourceTitle = row => {
+  const title = String(row.pdf_file_name || '').replace(/\.pdf$/i,'').trim()
+  return title || 'ยังไม่ได้เลือก PDF ใบคำร้อง'
+}
+async function s09ReadPages(makeQuery) {
+  const all = []
+  for (let offset = 0; ; ) {
+    const {data,error} = await makeQuery().range(offset, offset + 199)
+    if (error) throw error
+    if (!data?.length) return all
+    all.push(...data)
+    offset += data.length
+  }
+}
+async function s09ReadAutoMonth(centerId, year, month) {
+  const centers = Number(centerId) === 10 ? Object.keys(s09AutoCenters).map(Number) : [Number(centerId)]
+  if (centers.some(id => !Object.hasOwn(s09AutoCenters,id))) throw new Error('ไม่พบศูนย์ที่รองรับรายงานอัตโนมัติ')
+  const filter = q => q.in('center_id',centers).eq('report_year',s09BuddhistYear(year)).eq('report_month',Number(month))
+  const [source, legacy] = await Promise.all([
+    s09ReadPages(() => filter(supabase.from('cr_section09_source').select('*')).order('center_id').order('source_case_id')),
+    s09ReadPages(() => filter(supabase.from('monthly_report_section09_months').select('center_id,cases,updated_at')).order('center_id')),
+  ])
+  // If a center already saved a manual report this month, protect it, never merge by guessing titles.
+  const protectedCenters = new Set(legacy.map(row => Number(row.center_id)))
+  const items = source.filter(row => !protectedCenters.has(Number(row.center_id))).map(row => ({
+    id: row.source_case_id, title: s09SourceTitle(row), source: row, centerId: Number(row.center_id),
+  }))
+  for (const row of legacy) for (const [index,item] of (row.cases || []).entries()) items.push({
+    ...item, id: `legacy:${row.center_id}:${item.id}`, centerId: Number(row.center_id), legacy: true, legacyIndex:index,
+  })
+  items.sort((a,b) => a.centerId-b.centerId || (a.legacy && b.legacy ? a.legacyIndex-b.legacyIndex : (Number(a.source?.case_monthly_no||0)-Number(b.source?.case_monthly_no||0))) || String(a.id).localeCompare(String(b.id)))
+  return {items, protectedCenters:[...protectedCenters]}
+}
+async function s09BlobData(blob) {
+  return new Promise((resolve,reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.onerror = () => reject(new Error('อ่านข้อมูลภาพไม่สำเร็จ'))
+    reader.readAsDataURL(blob)
+  })
+}
+async function s09FetchBlob(bucket, path, label) {
+  const {data,error} = await supabase.storage.from(bucket).download(path)
+  if (error || !data) throw new Error(`${label}: ${s09Error(error || new Error('ไม่พบไฟล์'))}`)
+  return data
+}
+async function s09ReadAutoImages(item) {
+  const images = {}
+  let totalPages = Number(item.pdf_page_count || 0)
+  if (item.legacy) {
+    for (const slot of SLOTS) if (item.paths?.[slot]) images[slot] = await s09BlobData(await s09FetchBlob(BUCKET,item.paths[slot],`${item.title} · ${slot}`))
+    return {images,totalPages}
+  }
+  const row = item.source
+  if (row.pdf_path) {
+    try {
+      const blob = await s09FetchBlob('cctv-request-assets',row.pdf_path,'ใบคำร้อง PDF')
+      const rendered = await pdfToImages(new Uint8Array(await blob.arrayBuffer()))
+      totalPages = rendered.totalPages
+      images.doc1 = await s09BlobData(rendered.images[0])
+      if (rendered.images[1]) images.doc2 = await s09BlobData(rendered.images[1])
+    } catch (e) {throw new Error(`ใบคำร้อง PDF ${row.pdf_file_name || ''}: ${s09Error(e)}`)}
+  }
+  for (const [n,slot] of [[1,'cctv1'],[2,'cctv2']]) {
+    if (!row[`image${n}_path`]) continue
+    try {
+      const blob = await s09FetchBlob('cctv-request-assets',row[`image${n}_path`],`ภาพที่ ${n}`)
+      images[slot] = await s09BlobData(await optimizePhoto(blob))
+    } catch(e) {throw new Error(`ภาพที่ ${n} ${row[`image${n}_file_name`] || ''}: ${s09Error(e)}`)}
+  }
+  return {images,totalPages}
+}
+const s09AutoIssues = item => item.legacy ? getMissingSlots(item).map(s => `ขาด ${s}`) : s09AutoMissing(item.source)
+const s09AutoReviewPending = (item,pages) => pages > 2 && !(item.legacy ? item.pdf_reviewed_at && Number(item.pdf_page_count) === pages : item.source.pdf_reviewed_at && Number(item.source.pdf_page_count) === pages)
+const s09AutoSignature = items => JSON.stringify(items.map(item=>item.legacy ? [item.id,item.title,item.paths,item.pdf_page_count,item.pdf_reviewed_at] : [item.id,item.title,item.source.case_updated_at,item.source.case_revision,item.source.selection_revision,item.source.pdf_file_id,item.source.image1_file_id,item.source.image2_file_id,item.source.pdf_path,item.source.image1_path,item.source.image2_path,item.source.pdf_reviewed_at,item.source.pdf_page_count]))
+
+const Section09AutoEditor = forwardRef(function Section09AutoEditor({center, month, year, canEdit=false, onDataChange, exportOnly=false},ref) {
+  const [data,setData] = useState({items:[],protectedCenters:[]})
+  const [selectedId,setSelectedId] = useState(null)
+  const [ready,setReady] = useState(false)
+  const [error,setError] = useState('')
+  const [preview,setPreview] = useState(null)
+  const [previewError,setPreviewError] = useState('')
+  const [busy,setBusy] = useState(false)
+  const [exportItem,setExportItem] = useState(null)
+  const [scale,setScale] = useState(1)
+  const [reload,setReload] = useState(0)
+  const previewWrapRef = useRef(null)
+  const exportPageRef = useRef(null)
+  const seq = useRef(0)
+  const exporting = useRef(false)
+  const centerId = Number(center?.id)
+  const selected = data.items.find(item => item.id === selectedId) || data.items[0]
+  const selectedIndex = data.items.findIndex(item => item.id === selected?.id)
+  const paperCenter = item => ({...center,name:s09AutoCenters[item?.centerId] || center?.name})
+  useEffect(() => {
+    let live = true
+    setReady(false);setError('');setPreview(null);setPreviewError('')
+    s09ReadAutoMonth(centerId,year,month).then(next => {
+      if (!live) return
+      setData(next)
+      setSelectedId(old => next.items.some(item=>item.id===old) ? old : next.items[0]?.id || null)
+    }).catch(e => {if(live){setData({items:[],protectedCenters:[]});setError(`โหลดแหล่งข้อมูลรายงาน 09 ไม่สำเร็จ: ${s09Error(e)}`)}})
+      .finally(()=>{if(live)setReady(true)})
+    return ()=>{live=false}
+  },[centerId,year,month,reload])
+  useEffect(() => {
+    const request = ++seq.current
+    setPreview(null);setPreviewError('')
+    if (exportOnly || !selected || !ready) return
+    s09ReadAutoImages(selected).then(result=>{
+      if (seq.current===request) setPreview({...result,id:selected.id})
+    }).catch(e=>{if(seq.current===request)setPreviewError(`${selected.title}: ${s09Error(e)}`)})
+    return ()=>{++seq.current}
+  },[selected,ready,exportOnly])
+  useEffect(() => {
+    const node = previewWrapRef.current
+    if (!node) return
+    const resize = () => setScale(Math.min(1,Math.max(.2,(node.clientWidth-24)/1120)))
+    const observer = new ResizeObserver(resize)
+    observer.observe(node);resize()
+    return ()=>observer.disconnect()
+  },[])
+  async function acknowledge() {
+    const item = selected, p = preview
+    if (!canEdit || centerId===10 || item?.legacy || !p || p.id!==item?.id || !p.images.doc1 || !p.images.doc2 || !s09AutoReviewPending(item,p.totalPages) || busy) return
+    if (!window.confirm(`ยืนยันว่าได้ตรวจสอบ PDF หน้า 1 และ 2 ของเคส ${item.title} แล้ว?`)) return
+    setBusy(true);setError('')
+    try {
+      const {error:rpcError} = await supabase.rpc('cr_section09_ack_pdf',{
+        p_case_id:item.id,p_expected_revision:item.source.selection_revision,p_pdf_file_id:item.source.pdf_file_id,p_page_count:p.totalPages,
+      })
+      if (rpcError) throw rpcError
+      setReload(n=>n+1);onDataChange?.()
+    } catch(e) {setError(`บันทึกผลตรวจสอบ PDF ไม่สำเร็จ: ${s09Error(e)}`)}
+    finally {setBusy(false)}
+  }
+  useImperativeHandle(ref,()=>({
+    isReady:()=>ready && !busy && !exporting.current,
+    hasData:()=>true, // Always recheck; a new case may appear after the hidden exporter loaded.
+    exportPdfPages:async()=>{
+      if (error) throw new Error(error)
+      exporting.current=true
+      try {
+        const fresh=await s09ReadAutoMonth(centerId,year,month)
+        if (s09AutoSignature(fresh.items)!==s09AutoSignature(data.items) && !window.confirm('หัวข้อ 09: ข้อมูลต้นทางเปลี่ยนแปลงจากที่โหลดไว้ ยืนยันส่งออกด้วยข้อมูลล่าสุดหรือไม่?')) throw new Error('ยกเลิกส่งออกหัวข้อ 09 กรุณารีเฟรชข้อมูลต้นทางก่อนส่งออก')
+        const missing=fresh.items.filter(item=>s09AutoIssues(item).length)
+        if (missing.length) {
+          const details=missing.slice(0,8).map(item=>`${item.title}: ${s09AutoIssues(item).join(', ')}`).join('\n')
+          if (!window.confirm(`หัวข้อ 09 มี ${missing.length} เคสที่ไฟล์ยังไม่ครบ\n${details}${missing.length>8?'\nและเคสอื่น ๆ':''}\nยืนยันส่งออกรายงานฉบับร่างพร้อมช่องว่างหรือไม่?`)) throw new Error('ยกเลิกส่งออกหัวข้อ 09 กรุณาเลือกไฟล์ให้ครบก่อน')
+        }
+        const pages=[]
+        for (const item of fresh.items) {
+          const {images,totalPages}=await s09ReadAutoImages(item)
+          if(s09AutoReviewPending(item,totalPages)) {
+            if (item.legacy) {
+              if (!window.confirm(`รายงานเดิม ${item.title} มี PDF ${totalPages} หน้า และยังไม่ได้บันทึกผลตรวจสอบ ยืนยันส่งออกฉบับร่างหรือไม่?`)) throw new Error('ยกเลิกส่งออกหัวข้อ 09')
+            } else throw new Error(`หัวข้อ 09: ${item.title} · PDF ${totalPages} หน้า ยังไม่ได้ยืนยันตรวจสอบ 2 หน้าแรก กรุณาตรวจสอบในรายงานของศูนย์ต้นทาง`)
+          }
+          flushSync(()=>setExportItem({item,images}))
+          const node=exportPageRef.current
+          if (!node) throw new Error('ไม่พบหน้ารายงาน 09 สำหรับส่งออก')
+          await document.fonts.ready
+          await Promise.all([...node.querySelectorAll('img')].map(img=>img.decode()))
+          const canvas=await html2canvas(node,{width:1120,height:792,scale:2,backgroundColor:'#ffffff',useCORS:true,logging:false})
+          pages.push({orientation:'landscape',dataUrl:canvas.toDataURL('image/jpeg',.88)})
+          canvas.width=canvas.height=0
+        }
+        const last=await s09ReadAutoMonth(centerId,year,month)
+        if(s09AutoSignature(last.items)!==s09AutoSignature(fresh.items))throw new Error('หัวข้อ 09: ข้อมูลต้นทางเปลี่ยนระหว่างส่งออก กรุณาเปิดรายงานใหม่แล้วลองอีกครั้ง')
+        return pages
+      } finally {flushSync(()=>setExportItem(null));exporting.current=false}
+    },
+  }))
+  const currentPreview=preview?.id===selected?.id?preview:null
+  const missingCount=data.items.filter(item=>s09AutoIssues(item).length).length
+  if (exportOnly) return <div className="s09-editor view-only"><div className="s09-export-host" aria-hidden="true"><div ref={exportPageRef}>{exportItem&&<CasePaper item={exportItem.item} images={exportItem.images} center={paperCenter(exportItem.item)} month={month} year={year}/>}</div></div></div>
+  return <div className="s09-editor s09-auto-editor">
+    <aside className="s09-panel">
+      <h3>หัวข้อ 09 — รายงานอัตโนมัติ</h3>
+      <p>อ่านจากเคสที่ส่งแล้วใน CCTV Requests ตั้งแต่เดือนธันวาคม 2569 · ข้อมูลฉบับร่างตามต้นทาง</p>
+      <button type="button" className="s09-upload" disabled={!ready||busy} onClick={()=>{setReload(n=>n+1);onDataChange?.()}}>รีเฟรชข้อมูลต้นทาง</button>
+      {data.protectedCenters.length>0&&<p className="s09-auto-warning">พบรายงานที่บันทึกไว้แล้วของ {data.protectedCenters.map(id=>s09AutoCenters[id]).join(', ')} ระบบจะแสดงรายงานเดิมแบบอ่านอย่างเดียว ไม่รวมเคสซ้ำหรือบันทึกทับ</p>}
+      {error&&<p role="alert" className="s09-auto-error">{error}</p>}
+      <div className="s09-case-count">ทั้งหมด {data.items.length} เคส · ไฟล์ไม่ครบ {missingCount} เคส</div>
+      {data.items.map((item,i)=>{
+        const issues=s09AutoIssues(item)
+        return <div className={`s09-accordion ${selected?.id===item.id?'s09-auto-selected':''}`} key={item.id}>
+          <button type="button" className="s09-accordion-head" aria-pressed={selected?.id===item.id} disabled={busy} onClick={()=>setSelectedId(item.id)}>
+            <b>{pad(i+1)}</b><span className="s09-case-label"><span className="s09-case-title">{item.title}</span><small>{s09AutoCenters[item.centerId]}{item.legacy?' · รายงานเดิม':''}</small>{issues.length?<small className="s09-case-incomplete">⚠ {issues.join(' · ')}</small>:<small className="s09-case-complete">✓ เลือกไฟล์ครบ</small>}</span>
+          </button>
+        </div>
+      })}
+    </aside>
+    <div className="s09-viewer">
+      {selected&&<nav className="s09-page-toolbar" aria-label="เปลี่ยนหน้าใบคำร้อง"><div className="s09-page-caption"><strong>ใบคำร้อง {selectedIndex+1} / {data.items.length}</strong><span>{selected.title}</span></div><div className="s09-page-controls"><button type="button" disabled={busy||selectedIndex<=0} onClick={()=>setSelectedId(data.items[selectedIndex-1].id)}>‹ ก่อนหน้า</button><button type="button" disabled={busy||selectedIndex>=data.items.length-1} onClick={()=>setSelectedId(data.items[selectedIndex+1].id)}>ถัดไป ›</button></div></nav>}
+      {selected&&s09AutoIssues(selected).length>0&&<div role="status" className="s09-auto-warning">เคส {selected.title} · {s09AutoIssues(selected).join(' · ')}{!selected.legacy&&' — กรุณากลับไปเลือกไฟล์ใน CCTV Requests'}</div>}
+      {selected&&currentPreview?.totalPages>2&&<div role="status" className={`s09-pdf-review ${s09AutoReviewPending(selected,currentPreview.totalPages)?'s09-pdf-review-pending':'s09-pdf-review-ok'}`}><div><strong>{s09AutoReviewPending(selected,currentPreview.totalPages)?'⚠ กรุณาตรวจสอบใบคำร้อง PDF':'✓ ตรวจสอบ PDF แล้ว'}</strong><span>PDF ต้นฉบับมี {currentPreview.totalPages} หน้า ใช้เฉพาะหน้า 1 และ 2</span></div>{!selected.legacy&&centerId!==10&&canEdit&&s09AutoReviewPending(selected,currentPreview.totalPages)&&<button type="button" disabled={busy||!currentPreview.images.doc1||!currentPreview.images.doc2} onClick={acknowledge}>ยืนยันตรวจสอบ 2 หน้าแรก</button>}</div>}
+      <section className="s09-preview" ref={previewWrapRef}>
+        {!ready?<p>กำลังโหลดข้อมูลรายงานอัตโนมัติ...</p>:error&&!selected?<p role="alert" className="s09-auto-error">{error}</p>:!selected?<p>ยังไม่มีเคสที่ส่งแล้วในเดือนนี้</p>:previewError?<p role="alert" className="s09-auto-error">{previewError}</p>:!currentPreview?<p>กำลังอ่านไฟล์หลักฐานของเคสที่เลือก...</p>:<div className="s09-stage" style={{width:1120*scale,height:792*scale}}><div style={{transform:`scale(${scale})`,transformOrigin:'top left'}}><CasePaper item={selected} images={currentPreview.images} center={paperCenter(selected)} month={month} year={year}/></div></div>}
+      </section>
+    </div>
+    <div className="s09-export-host" aria-hidden="true"><div ref={exportPageRef}>{exportItem&&<CasePaper item={exportItem.item} images={exportItem.images} center={paperCenter(exportItem.item)} month={month} year={year}/>}</div></div>
+  </div>
+})
+
+const Section09EditorRouter = forwardRef(function Section09EditorRouter(props,ref) {
+  if (s09AutoEnabled(props.year,props.month)) return <Section09AutoEditor key={`${props.center?.id}:${props.year}:${props.month}`} {...props} ref={ref}/>
+  return <Section09Editor {...props} ref={ref}/>
+})
+export default Section09EditorRouter
+
 // SCT_MONTHLY_LAYOUT_FIX_V5: navigate cases in existing section 09 preview

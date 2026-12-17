@@ -1941,6 +1941,7 @@ function MonthlyReport({ profile }) {
                 `section09-export-${currentReport.id}-${section09ExportVersion}`
               }
               ref={section09ExportRef}
+              exportOnly={true /* SECTION09_AUTO_LIVE_V1 */}
               sctAggregate={isSctMode ? sctMergedData : undefined}
               report={exportReport}
               center={exportCenter}

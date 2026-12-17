@@ -1115,3 +1115,18 @@
 .cr-wrap .cr-officer-selected-text{font-size:11px;color:#86efac;font-weight:600;}
 .cr-wrap .cr-officer-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
 .cr-wrap .cr-section-pending-lpr{margin-top:12px;display:grid;gap:8px;}
+
+/* CCTV_REQUESTS_MONTHLY_FILE_UI_V1 */
+.cr-wrap .cr-file.cr-monthly-picked {background:rgba(22,101,72,.22);border-color:#388767;box-shadow:inset 3px 0 #4ade80;}
+.cr-wrap .cr-file-picked.cr-monthly-picked {outline:2px solid #38bdf8;outline-offset:-2px;}
+.cr-wrap .cr-monthly-tag {display:block;color:#86efac!important;font-size:12px;font-weight:600;line-height:1.5;}
+.cr-wrap .cr-monthly-status {margin:10px 0;}
+.cr-wrap .cr-monthly-warning {color:#fbbf24!important;line-height:1.5;overflow-wrap:anywhere;}
+.cr-wrap .cr-monthly-status .cr-monthly-warning {background:rgba(146,94,18,.16);border:1px solid #80612c;border-radius:9px;padding:10px 12px;}
+.cr-wrap .cr-monthly-ok {color:#86efac;font-size:13px;}
+.cr-wrap .cr-file-mode-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;align-items:center;}
+.cr-wrap .cr-officer-delete {color:#fda4af;border-color:#854557;background:rgba(159,18,57,.13);flex-shrink:0;}
+.cr-wrap .cr-field-invalid input,.cr-wrap .cr-field-invalid select,.cr-wrap .cr-field-invalid textarea {border-color:#f87171!important;outline:1px solid #f87171;background-color:rgba(127,29,29,.16);}
+.cr-wrap .cr-field-error {display:block;color:#fca5a5!important;font-size:12px;line-height:1.45;white-space:normal;}
+.cr-wrap .cr-panel-invalid {outline:2px solid #f87171;outline-offset:-2px;}
+.cr-wrap [data-cr-invalid="true"] {scroll-margin-top:110px;}

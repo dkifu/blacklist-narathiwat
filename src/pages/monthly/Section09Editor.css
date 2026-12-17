@@ -859,3 +859,23 @@
   opacity: .4;
   cursor: not-allowed;
 }
+
+/* SECTION09_PDF_FIRST_TWO_V1: screen-only review status and precise file errors */
+.s09-pdf-warning-inline{display:block;color:#fbbf24;font-size:12px;line-height:1.5;font-weight:600}
+.s09-pdf-review{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;margin:10px 0;border:1px solid;border-radius:10px}
+.s09-pdf-review>div{display:grid;gap:4px;flex:1;min-width:180px}
+.s09-pdf-review span{font-size:13px;line-height:1.5}
+.s09-pdf-review-pending{background:#33291c;border-color:#a87830;color:#fde68a}
+.s09-pdf-review-ok{background:#15362d;border-color:#398768;color:#bbf7d0}
+.s09-pdf-review button{background:#224b39;color:#dcfce7;border:1px solid #398768;border-radius:8px;padding:8px 12px;cursor:pointer}
+.s09-pdf-review button:disabled{opacity:.55;cursor:not-allowed}
+.s09-file-label.s09-file-error{border:1px solid #f87171!important;background:#3b2028!important;border-radius:8px;padding:8px;color:#fecaca}
+.s09-file-error small{display:block;color:#fecaca;overflow-wrap:anywhere;font-size:12px}
+
+/* SECTION09_AUTO_LIVE_V1 — display only; no change to CasePaper or old report styles */
+.s09-auto-editor .s09-auto-warning,.s09-auto-editor .s09-auto-error{display:block;padding:11px 13px;border-radius:9px;margin:9px 0;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.s09-auto-editor .s09-auto-warning{background:#33291c;border:1px solid #a87830;color:#fde68a}
+.s09-auto-editor .s09-auto-error{background:#3b2028;border:1px solid #f87171;color:#fecaca}
+.s09-auto-editor .s09-auto-selected{outline:2px solid #60a5fa;outline-offset:-2px;border-radius:10px}
+.s09-auto-editor .s09-case-label>small{display:block;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:850px){.s09-editor.s09-auto-editor{grid-template-columns:minmax(0,1fr)}.s09-auto-editor .s09-panel{max-height:350px;min-height:0}}
