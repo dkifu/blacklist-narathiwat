@@ -59,10 +59,11 @@ const DAILY_SHIFTS = [
 const DAILY_HOURS = [1, 2, 3, 4, 8]
 
 
-function DailyReport({ profile }) {
+function DailyReport({ profile, caseLink, onCaseLinkConsumed }) {
 
+  // CCTV_LINE_DEEP_LINK_V1
   const [activeReport, setActiveReport] =
-    useState(null)
+    useState(() => caseLink ? 'view-requests' : null)
 
   const [repairHandoff, setRepairHandoff] = useState(null)
 
@@ -308,7 +309,7 @@ function DailyReport({ profile }) {
 
           
 
-          <CctvRequests profile={profile} />
+          <CctvRequests profile={profile} caseLink={caseLink} onCaseLinkConsumed={onCaseLinkConsumed} />
 
         </div>
       )

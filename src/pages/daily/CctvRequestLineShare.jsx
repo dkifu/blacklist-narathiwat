@@ -5,6 +5,8 @@ import {useEffect,useRef,useState} from 'react'
 import liff from '@line/liff'
 import {Share2,FileImage} from 'lucide-react'
 import {supabase} from '../../lib/supabase'
+import { buildCctvCaseLink } from '../../lib/cctvCaseLink'
+// CCTV_LINE_DEEP_LINK_V1
 const SOURCE='cctv-request-assets'
 const PREVIEW='cctv-request-line-previews'
 const IMAGE_LINK_DAYS=365
@@ -45,20 +47,21 @@ async function jpegPreview(blob){
   }finally{URL.revokeObjectURL(source)}
 }
 function flex(c,names,images){
+  const action={type:'uri',label:'เปิดเคส',uri:buildCctvCaseLink(c.id)}
   const tx=(value,extra={})=>({type:'text',text:String(value),wrap:true,...extra})
-  const body=rows(c,names).map(([k,v])=>({type:'box',layout:'horizontal',spacing:'sm',contents:[tx(k,{size:'xs',color:'#64748B',flex:4}),tx(k==='กล้อง'?v.replace(/\s+/g,' '):v,{size:'sm',color:'#172C45',flex:6,align:'end',...(k==='กล้อง'?{wrap:false}:{})})]}))
-  body.push({type:'separator',margin:'md'},tx('รายละเอียดเหตุการณ์',{size:'sm',weight:'bold',margin:'md'}),tx(text(c.event_description,1500),{size:'sm',color:'#172C45'}))
+  const body=rows(c,names).map(([k,v])=>({type:'box',layout:'horizontal',spacing:'sm',action,contents:[tx(k,{size:'xs',color:'#64748B',flex:4}),tx(k==='กล้อง'?v.replace(/\s+/g,' '):v,{size:'sm',color:'#172C45',flex:6,align:'end',...(k==='กล้อง'?{wrap:true,maxLines:2}:{})})]}))
+  body.push({type:'separator',margin:'md'},tx('รายละเอียดเหตุการณ์',{size:'sm',weight:'bold',margin:'md',action}),tx(text(c.event_description,1500),{size:'sm',color:'#172C45',action}))
   if(images.length){
-    body.push({type:'separator',margin:'md'},tx('ภาพประกอบเหตุการณ์',{size:'sm',weight:'bold',margin:'md'}))
+    body.push({type:'separator',margin:'md'},tx('ภาพประกอบเหตุการณ์',{size:'sm',weight:'bold',margin:'md',action}))
     for(let i=0;i<images.length;i+=2){
-      body.push({type:'box',layout:'horizontal',spacing:'sm',margin:'sm',contents:images.slice(i,i+2).map(p=>({type:'image',url:p.url,size:'full',aspectRatio:'4:3',aspectMode:'fit',backgroundColor:'#E5E7EB',flex:1}))})
+      body.push({type:'box',layout:'horizontal',spacing:'sm',margin:'sm',contents:images.slice(i,i+2).map(p=>({type:'image',url:p.url,size:'full',aspectRatio:'4:3',aspectMode:'fit',backgroundColor:'#E5E7EB',flex:1,action:{type:'uri',label:'ดูภาพใหญ่',uri:buildCctvCaseLink(c.id,p.id)}}))})
     }
-    body.push(tx(`ลิงก์ภาพมีอายุ ${IMAGE_LINK_DAYS} วัน`,{size:'xxs',color:'#64748B',margin:'md'}))
+    body.push(tx(`แตะภาพเพื่อดูภาพใหญ่ในระบบ · ภาพพรีวิวมีอายุ ${IMAGE_LINK_DAYS} วัน`,{size:'xxs',color:'#64748B',margin:'md',action}))
   }
-  return {type:'flex',altText:`ใบคำร้องขอดูภาพ ${text(c.case_reference||c.case_number,50)} · ${text(names[c.center_id],50)}`,contents:{type:'bubble',size:'mega',header:{type:'box',layout:'horizontal',backgroundColor:'#172C45',paddingAll:'16px',spacing:'md',contents:[
+  return {type:'flex',altText:`ใบคำร้องขอดูภาพ ${text(c.case_reference||c.case_number,50)} · ${text(names[c.center_id],50)}`,contents:{type:'bubble',size:'mega',header:{type:'box',layout:'horizontal',backgroundColor:'#172C45',paddingAll:'16px',spacing:'md',action,contents:[
     {type:'box',layout:'vertical',flex:6,spacing:'xs',contents:[tx('CCTV REQUESTS',{color:'#A5C9EE',size:'xs'}),tx('ใบคำร้องขอดูภาพ',{color:'#FFFFFF',weight:'bold',size:'sm'})]},
     {type:'box',layout:'vertical',flex:4,spacing:'xs',contents:headerRows(c,names).map(([k,v])=>tx(`${k} ${v}`,{size:'xs',color:'#FFFFFF',align:'end',weight:'bold'}))}
-  ]},body:{type:'box',layout:'vertical',spacing:'sm',contents:body}}}
+  ]},body:{type:'box',layout:'vertical',spacing:'sm',contents:body},footer:{type:'box',layout:'vertical',spacing:'sm',contents:[{type:'button',style:'primary',color:'#168B55',height:'sm',action:{...action,label:'เปิดเคสในระบบ VSS'}},tx('เข้าสู่ระบบตามสิทธิ์ของบัญชี',{size:'xxs',color:'#64748B',align:'center',action})]}}}
 }
 
 export default function CctvRequestLineShare({caseId,centerNames,onClose}){
@@ -114,6 +117,7 @@ export default function CctvRequestLineShare({caseId,centerNames,onClose}){
     const {data:fresh,error:ce}=await supabase.from('cctv_request_cases').select('*').eq('id',caseId).single()
     if(ce)throw ce
     if(fresh.status!==record.status||JSON.stringify(headerRows(fresh,centerNames))!==JSON.stringify(headerRows(record,centerNames))||JSON.stringify(rows(fresh,centerNames))!==JSON.stringify(rows(record,centerNames))||fresh.event_description!==record.event_description||fresh.cr_edit_revision!==record.cr_edit_revision)throw new Error('ข้อมูลเคสเปลี่ยนแล้ว กรุณาปิดและเปิดหน้าต่างแชร์ใหม่')
+    buildCctvCaseLink(caseId)
     const images=[]
     if(selected.length){
       const {data:{user},error:ue}=await supabase.auth.getUser()
@@ -130,7 +134,7 @@ export default function CctvRequestLineShare({caseId,centerNames,onClose}){
         if(se)throw se
         const url=data?.signedUrl
         if(!url||new URL(url).protocol!=='https:'||url.length>2000)throw new Error('LINE ต้องใช้ HTTPS URL ที่เข้าถึงได้จากภายนอก')
-        images.push({url})
+        images.push({url,id})
       }
     }
     pickerStarted=true
@@ -159,8 +163,10 @@ export default function CctvRequestLineShare({caseId,centerNames,onClose}){
       <div style={{display:'flex',flexDirection:'column',gap:6,minWidth:0}}><small>CCTV REQUESTS</small><strong style={{fontSize:14}}>ใบคำร้องขอดูภาพ</strong></div>
       <div style={{display:'flex',flexDirection:'column',gap:6,textAlign:'right',minWidth:0,fontSize:12,overflowWrap:'anywhere'}}>{headerRows(record,centerNames).map(([k,v])=><strong key={k}>{k} {v}</strong>)}</div>
     </header><div className="cr-line-card-body">
-    {rows(record,centerNames).map(([k,v])=><div className="cr-line-kv" key={k}><span>{k}</span><b title={k==='กล้อง'?v:undefined} style={k==='กล้อง'?{display:'block',minWidth:0,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',cursor:'help'}:undefined}>{v}</b></div>)}<hr/><b>รายละเอียดเหตุการณ์</b><p>{text(record.event_description,1500)}</p>
-    {selected.length>0&&<><b>ภาพประกอบเหตุการณ์</b><div className="cr-line-preview-images">{selected.map(id=>previews[id]?.url?<img key={id} src={previews[id].url} alt="ภาพที่เลือก"/>:<div key={id} className="cr-line-placeholder">กำลังโหลด / เปิดไม่ได้</div>)}</div><small>ลิงก์ภาพมีอายุ {IMAGE_LINK_DAYS} วัน</small></>}
+    {rows(record,centerNames).map(([k,v])=><div className="cr-line-kv" key={k}><span>{k}</span><b title={k==='กล้อง'?v:undefined} style={k==='กล้อง'?{display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical',minWidth:0,whiteSpace:'normal',overflow:'hidden',overflowWrap:'anywhere',textOverflow:'ellipsis',cursor:'help'}:undefined}>{v}</b></div>)}<hr/><b>รายละเอียดเหตุการณ์</b><p>{text(record.event_description,1500)}</p>
+    {selected.length>0&&<><b>ภาพประกอบเหตุการณ์</b><div className="cr-line-preview-images">{selected.map(id=>previews[id]?.url?<img key={id} src={previews[id].url} alt="ภาพที่เลือก"/>:<div key={id} className="cr-line-placeholder">กำลังโหลด / เปิดไม่ได้</div>)}</div><small>แตะภาพเพื่อดูภาพใหญ่ในระบบ · ภาพพรีวิวมีอายุ {IMAGE_LINK_DAYS} วัน</small></>}
+    <div style={{background:'#168b55',color:'#fff',textAlign:'center',padding:'10px',borderRadius:8,marginTop:12,fontWeight:700}}>เปิดเคสในระบบ VSS</div>
+    <small style={{display:'block',textAlign:'center',marginTop:5}}>เข้าสู่ระบบตามสิทธิ์ของบัญชี</small>
     </div></div>
     {!!selected.length&&<p className="cr-muted" style={{margin:'8px 0',fontSize:12}}>เมื่อแชร์ ผู้ที่มีลิงก์จะเปิดดูภาพได้ {IMAGE_LINK_DAYS} วัน · โปรดตรวจภาพและแชร์เฉพาะกลุ่มที่ได้รับอนุญาต</p>}
    </>}

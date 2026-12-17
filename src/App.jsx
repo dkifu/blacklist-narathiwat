@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { readCctvCaseLink, clearCctvCaseLink } from './lib/cctvCaseLink'
 import { supabase } from './lib/supabase'
 import './App.css'
 import AddVehicle from './pages/AddVehicle'
@@ -33,7 +34,13 @@ function App() {
 
   const [vehicleListPage, setVehicleListPage] = useState(1)
 
-  const [currentPage, setCurrentPage] = useState('dashboard')
+  // CCTV_LINE_DEEP_LINK_V1: retain the requested case during normal VSS login.
+  const [caseLink, setCaseLink] = useState(() => readCctvCaseLink(window.location.href))
+  const [currentPage, setCurrentPage] = useState(() => caseLink ? 'dailyReport' : 'dashboard')
+  const consumeCaseLink = useCallback(() => {
+    clearCctvCaseLink()
+    setCaseLink(null)
+  }, [])
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [selectedVehicleId, setSelectedVehicleId] = useState(null)
@@ -663,7 +670,7 @@ function App() {
 
           ) : currentPage === 'dailyReport' ? (
 
-            <DailyReport profile={profile} /> 
+            <DailyReport profile={profile} caseLink={caseLink} onCaseLinkConsumed={consumeCaseLink} />
 
             ) : currentPage === 'monthlyReport' ? (
 

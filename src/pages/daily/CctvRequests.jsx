@@ -241,7 +241,8 @@ async function readAllPages(makeQuery, isCurrent = () => true) {
   return null
 }
 
-export default function CctvRequests({profile}) {
+export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
+  // CCTV_LINE_DEEP_LINK_V1
   const role = profile?.role
   const manager = role === 'admin' || role === 'supervisor'
   const central = role === 'center' && Number(profile?.center_id) === 10
@@ -258,6 +259,9 @@ export default function CctvRequests({profile}) {
   const [officers,setOfficers] = useState([])
   const [operatorMembers,setOperatorMembers] = useState([])
   const [active,setActive] = useState(null)
+  const [linkTarget,setLinkTarget] = useState(null)
+  const [linkError,setLinkError] = useState('')
+  const [linkLoading,setLinkLoading] = useState(Boolean(caseLink))
   const [editingSubmitted,setEditingSubmitted] = useState(false)
   const [pendingAdds,setPendingAdds] = useState([])
   const [pendingDeletes,setPendingDeletes] = useState([])
@@ -545,14 +549,14 @@ export default function CctvRequests({profile}) {
     return () => window.removeEventListener('keydown', onPreviewKey)
   }, [caseFiles, evidenceViewerId])
 
-  const openCase = async (c,startEditing=false) => {
+  const openCase = async (c,startEditing=false,requestedImageId=null) => {
     if (busy || (!listReady && c.id!==active?.id)) return
     resetRevision()
     const seq = ++caseSeq.current
     setBusy('open')
     setError('');setMessage('');setActive(c);setCamera(null)
     setForm({...blankForm(c.center_id),...c,event_type_code:c.event_type_code||''})
-    setCaseFiles([]);setOfficerIds([]);setSelectedImage(null)
+    setCaseFiles([]);setOfficerIds([]);setSelectedImage(null);setEvidenceViewerId(null);setEvidenceZoom(false)
     setLpaSubtype('');setPlateLetters('');setPlateNumber('');setPlateProvince('')
     setLprSelections(newLprSelections());setLprSavedSelections(newLprSelections())
 
@@ -603,10 +607,47 @@ export default function CctvRequests({profile}) {
         if(cam){setCamera(cam);setForm(f=>({...f,network_type:cam.network_type}))}
       }
       if(seq===caseSeq.current && Object.hasOwn(SECTION_LABELS,startEditing) && canEdit && c.status==='submitted')setEditingSubmitted(startEditing)
+      if(seq===caseSeq.current && requestedImageId){
+        const image=(files.data||[]).find(f=>f.id===requestedImageId && ['image','lpr_report'].includes(f.file_type))
+        if(image){setEvidenceViewerId(image.id);setEvidenceZoom(false)}
+        else setLinkError('ไม่พบภาพที่กดจาก LINE ในเคสนี้ อาจถูกลบหรือเปลี่ยนแปลงแล้ว สามารถดูหลักฐานปัจจุบันได้ด้านล่าง')
+      }
     } catch(e){
       if(seq === caseSeq.current){setActive(null);setCaseFiles([]);setError(errMessage(e))}
     } finally {if(seq === caseSeq.current)setBusy('')}
   }
+  // Resolve the case through existing RLS before selecting its actual center/month.
+  // No center, date, file path or role is trusted from the URL.
+  useEffect(()=>{
+    if(!caseLink){setLinkLoading(false);return}
+    let live=true
+    setLinkLoading(true);setLinkError('');setLinkTarget(null)
+    const load=async()=>{
+      try{
+        if(!caseLink.caseId)throw new Error('ลิงก์ใบคำร้องจาก LINE ไม่ถูกต้อง')
+        if(!canBrowse||profile?.active!==true)throw new Error('บัญชีนี้ไม่มีสิทธิ์เปิดใบคำร้องจาก LINE')
+        const {data:c,error:e}=await supabase.from('cctv_request_cases').select('id,center_id,report_date,status').eq('id',caseLink.caseId).maybeSingle()
+        if(!live)return
+        if(e){console.warn('CCTV deep link lookup',e);throw new Error('ไม่สามารถตรวจสอบใบคำร้องจาก LINE ได้ กรุณาตรวจสอบสิทธิ์หรือการเชื่อมต่อ')}
+        if(!c||!Object.hasOwn(CENTER_NAMES,Number(c.center_id))||!['draft','submitted'].includes(c.status)||(!canChooseCenter&&Number(c.center_id)!==Number(profile?.center_id)))throw new Error('ไม่พบใบคำร้อง หรือบัญชีนี้ไม่มีสิทธิ์เข้าถึงเคสที่ได้รับจาก LINE')
+        const targetMonth=String(c.report_date||'').slice(0,7)
+        if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(targetMonth))throw new Error('วันที่รายงานของเคสไม่ถูกต้อง กรุณาแจ้งผู้ดูแลระบบ')
+        setCenter(Number(c.center_id));setMonth(targetMonth)
+        setLinkTarget({id:c.id,centerId:Number(c.center_id),month:targetMonth,imageId:caseLink.imageId})
+      }catch(e){if(live){setLinkError(e.message||'เปิดใบคำร้องจาก LINE ไม่สำเร็จ');onCaseLinkConsumed?.()}}
+      finally{if(live)setLinkLoading(false)}
+    }
+    load()
+    return ()=>{live=false}
+  },[caseLink,canBrowse,canChooseCenter,profile?.active,profile?.center_id,onCaseLinkConsumed])
+  useEffect(()=>{
+    if(!linkTarget||!listReady||busy||active||Number(center)!==linkTarget.centerId||month!==linkTarget.month)return
+    const c=cases.find(row=>row.id===linkTarget.id)
+    setLinkTarget(null)
+    onCaseLinkConsumed?.()
+    if(!c){setLinkError('ไม่พบใบคำร้องในรายการที่มีสิทธิ์เข้าถึง กรุณาตรวจสอบว่าเคสยังอยู่ในระบบ');return}
+    void openCase(c,false,linkTarget.imageId)
+  },[linkTarget,listReady,busy,active,center,month,cases,onCaseLinkConsumed])
   // CCTV_REQUESTS_CASE_DELETE_V3: delete DB first, then clean exact authorized paths.
   const cleanupDeletedCase = async caseId => {
     const {data:paths,error:listError}=await supabase.rpc('cr_deleted_case_pending',{p_case_id:caseId})
@@ -1316,6 +1357,8 @@ export default function CctvRequests({profile}) {
       </div>
     </div>
 
+    {linkLoading&&<div className="cr-note" role="status">กำลังตรวจสอบใบคำร้องจาก LINE...</div>}
+    {linkError&&<div className="cr-error" role="alert">{linkError} <button type="button" className="cr-btn" onClick={()=>setLinkError('')}>ปิด</button></div>}
     {error && <div className="cr-error" role="alert">{error}</div>}
     {message && <div className="cr-note">{message}</div>}
     {central && <div className="cr-panel cr-muted">ศปก.ตร.สน. · ดูข้อมูลและหลักฐานได้ทุกศูนย์ (อ่านอย่างเดียว)</div>}
