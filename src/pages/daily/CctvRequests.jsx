@@ -59,6 +59,27 @@ const caseLabel = c => {
     ? `CR-${String(c.case_number).padStart(6,'0')}` // legacy fallback only
     : 'ยังไม่มีเลขเคส'
 }
+// CCTV_REQUESTS_SECTION_EDIT_V1: sort numeric case references, not creation time.
+const caseReferenceParts = c => {
+  const match=String(c.case_reference||'').match(/^(\d{1,9})\/(\d{1,15})$/)
+  const number = (v, fallback) => {
+    if(v===null||v===undefined||v==='')return fallback
+    const n=Number(v)
+    return Number.isSafeInteger(n)&&n>0?n:fallback
+  }
+  return {monthly:number(c.case_monthly_no,number(match?.[1],0)),
+    project:number(c.case_project_no,number(match?.[2],0)),
+    month:String(c.case_reference_month||c.record_date||c.report_date||'').slice(0,7)}
+}
+const compareCaseReferences = (a,b,allCenters) => {
+  const x=caseReferenceParts(a), y=caseReferenceParts(b)
+  if(Boolean(x.monthly)!==Boolean(y.monthly))return y.monthly?1:-1
+  return (allCenters ? (y.project-x.project || y.month.localeCompare(x.month) || y.monthly-x.monthly)
+    : (y.month.localeCompare(x.month) || y.monthly-x.monthly || y.project-x.project))
+    || String(b.created_at||'').localeCompare(String(a.created_at||''))
+    || String(a.id||'').localeCompare(String(b.id||''))
+}
+const SECTION_LABELS={incident:'ข้อมูลเหตุการณ์',officers:'เจ้าหน้าที่ผู้ขอ',evidence:'หลักฐานแนบเคส',lpr:'รายงาน LPR'}
 const errMessage = e => e?.message || String(e) || 'เกิดข้อผิดพลาด'
 const blankForm = (centerId) => ({
   center_id: centerId, report_date: todayTH(), shift:shiftNow(), network_type:'general', camera_ip:'',
@@ -205,6 +226,8 @@ export default function CctvRequests({profile}) {
   const [evidenceZoom, setEvidenceZoom] = useState(false)
   const [officerIds,setOfficerIds] = useState([])
   const [newOfficer,setNewOfficer] = useState(false)
+  const [officerEdit,setOfficerEdit] = useState(null)
+  const [officerEditError,setOfficerEditError] = useState('')
   const [officerForm,setOfficerForm] = useState({rank_name:'',full_name:'',position_name:'',affiliation:'',phone_number:''})
   const [camera,setCamera] = useState(null)
   const [busy,setBusy] = useState('')
@@ -230,12 +253,17 @@ export default function CctvRequests({profile}) {
   const lprReportRef = useRef(null)
   const saved = Boolean(active?.id)
   const readOnly = (Boolean(active) && active.status !== 'draft' && !(editingSubmitted && active.status==='submitted')) || !canEdit
-  const isRevision = editingSubmitted && active?.status==='submitted' && canEdit
+  const isRevision = Boolean(editingSubmitted && active?.status==='submitted' && canEdit)
+  const sectionReadOnly = section => readOnly || (isRevision && editingSubmitted!==section)
+  const incidentReadOnly = sectionReadOnly('incident')
+  const officerReadOnly = sectionReadOnly('officers')
+  const evidenceReadOnly = sectionReadOnly('evidence')
+  const lprReadOnly = sectionReadOnly('lpr')
   const revisionFiles = isRevision ? [...caseFiles.filter(f=>!pendingDeletes.includes(f.id)),...pendingAdds] : caseFiles
   const persistedVisibleFiles = caseFiles.filter(f=>!isRevision||!pendingDeletes.includes(f.id))
   const pickedDownloads = persistedVisibleFiles.filter(f=>downloadIds.includes(f.id))
   const pickedBytes = pickedDownloads.reduce((n,f)=>n+Number(f.file_size_bytes||0),0)
-  const resetRevision = () => {setEditingSubmitted(false);setPendingAdds([]);setPendingDeletes([]);setDownloadIds([]);setNewOfficer(false)}
+  const resetRevision = () => {setEditingSubmitted(false);setPendingAdds([]);setPendingDeletes([]);setDownloadIds([]);setNewOfficer(false);setOfficerEdit(null);setOfficerEditError('')}
   useEffect(()=>{
     const entries=pendingAdds.filter(f=>f.file_type==='image'||f.file_type==='lpr_report').map(f=>[f.id,URL.createObjectURL(f.file)])
     setPendingThumbs(Object.fromEntries(entries))
@@ -244,7 +272,7 @@ export default function CctvRequests({profile}) {
   const lprReviewDirty = JSON.stringify(normalizeLprReview(form.cr_lpr_review)) !== JSON.stringify(normalizeLprReview(active?.cr_lpr_review))
   const useLprReview = (Number(form.event_type_code)===4&&lpaSubtype==='LPR') || Object.keys(active?.cr_lpr_review||{}).length>0
   const canRenderLpr = saved && !lprReviewDirty && (pendingAdds.every(f=>f.file_type==='lpr_report') && pendingDeletes.length===0 && ['case_reference','report_date','shift','record_date','record_time','operator_name','event_type_code','alarm_source','event_date','event_time','event_description','national_cctv_unit','camera_ip'].every(k=>String(form[k]??'')===String(active?.[k]??''))) && Number(form.event_type_code) === 4 && lpaSubtype === 'LPR' && ['plate','face','overview'].every(k=>Boolean(lprSelections[k])) && new Set(Object.values(lprSelections)).size === 3 && ['plate','face','overview'].every(k=>lprSelections[k]===lprSavedSelections[k])
-  const canGenerateLpr = !readOnly && canRenderLpr && pendingAdds.length===0
+  const canGenerateLpr = !lprReadOnly && canRenderLpr && pendingAdds.length===0
   const setField = (k,v) => setForm(f=>({...f,...(k==='event_type_code'&&String(f[k])!==String(v)?{cr_lpr_review:{}}:{}),[k]:v}))
 
   const reload = useCallback(async () => {
@@ -422,7 +450,7 @@ export default function CctvRequests({profile}) {
         if(camError) throw camError
         if(cam){setCamera(cam);setForm(f=>({...f,network_type:cam.network_type}))}
       }
-      if(seq===caseSeq.current && startEditing && canEdit && c.status==='submitted')setEditingSubmitted(true)
+      if(seq===caseSeq.current && Object.hasOwn(SECTION_LABELS,startEditing) && canEdit && c.status==='submitted')setEditingSubmitted(startEditing)
     } catch(e){
       if(seq === caseSeq.current){setActive(null);setCaseFiles([]);setError(errMessage(e))}
     } finally {if(seq === caseSeq.current)setBusy('')}
@@ -484,7 +512,7 @@ export default function CctvRequests({profile}) {
 
   const newCase = () => {if(!canEdit || busy || !listReady)return; resetRevision(); if(!Object.prototype.hasOwnProperty.call(CENTER_NAMES,center)){setError('กรุณาเลือกศูนย์ก่อนสร้างเคสใหม่');return} ++caseSeq.current; setActive({status:'draft'});setForm(blankForm(center));setCaseFiles([]);setOfficerIds([]);setCamera(null);setError('');setMessage('');setSelectedImage(null);setLpaSubtype('');setPlateLetters('');setPlateNumber('');setPlateProvince('');setLprSelections(newLprSelections());setLprSavedSelections(newLprSelections())}
   const findCamera = async () => {
-    if(busy || readOnly)return
+    if(busy || incidentReadOnly)return
     const seq = ++cameraSeq.current
     const caseVersion = caseSeq.current
     const current = () => seq === cameraSeq.current && caseVersion === caseSeq.current
@@ -503,6 +531,18 @@ export default function CctvRequests({profile}) {
   const saveCase = async (options = {}) => {
     const keepBusy = options.keepBusy === true
     if(readOnly || (busy && !keepBusy))return null
+    // Non-incident edits must never resolve cameras or write event fields.
+    if(isRevision && editingSubmitted!=='incident') {
+      if(editingSubmitted==='officers' && officerIds.length!==1){setError('กรุณาเลือกเจ้าหน้าที่ผู้ขอ 1 คน');return null}
+      if(editingSubmitted==='lpr'){
+        const chosen=Object.values(lprSelections).filter(Boolean)
+        if(new Set(chosen).size!==chosen.length){setError('กรุณาเลือกภาพคนละไฟล์');return null}
+      }
+      setBusy('save');setError('');setMessage('')
+      try{return await saveSubmittedRevision({})}
+      catch(e){setError(errMessage(e));return null}
+      finally{setBusy('')}
+    }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(form.report_date || '') || !Object.hasOwn(SHIFTS,form.shift)) {
       setError('กรุณาระบุวันที่รายงานและกะให้ถูกต้อง'); return null
     }
@@ -602,7 +642,7 @@ export default function CctvRequests({profile}) {
   }
   // Evidence changes for submitted cases are staged locally until Save.
   const stageRevisionFiles = (files,forcedType=null) => {
-    if(!isRevision||!files.length)return
+    if(!isRevision||!files.length||(editingSubmitted!=='evidence'&&!(editingSubmitted==='lpr'&&forcedType==='lpr_report')))return
     const added=files.map(file=>({id:crypto.randomUUID(),file,file_name:file.name,file_type:forcedType||fileType(file),file_size_bytes:file.size}))
     if(added.some(f=>!f.file_type||!f.file_size_bytes)){setError('พบไฟล์ชนิดที่ไม่รองรับหรือไฟล์ว่าง');return}
     const bytes=[...revisionFiles,...added].reduce((n,f)=>n+Number(f.file_size_bytes||0),0)
@@ -611,7 +651,7 @@ export default function CctvRequests({profile}) {
     setPendingAdds(old=>[...old,...added]);setError('');setMessage('เพิ่มไฟล์ในรายการรอบันทึกแล้ว')
   }
   const stageRevisionDelete = f => {
-    if(!isRevision||!window.confirm(`นำ ${f.file_name} ออกจากเคสเมื่อบันทึกการแก้ไข?`))return
+    if(!isRevision||(editingSubmitted!=='evidence'&&!(editingSubmitted==='lpr'&&pendingAdds.some(x=>x.id===f.id)))||!window.confirm(`นำ ${f.file_name} ออกจากเคสเมื่อบันทึกการแก้ไข?`))return
     if(pendingAdds.some(x=>x.id===f.id))setPendingAdds(old=>old.filter(x=>x.id!==f.id))
     else setPendingDeletes(old=>old.includes(f.id)?old:[...old,f.id])
     setDownloadIds(old=>old.filter(id=>id!==f.id))
@@ -636,14 +676,17 @@ export default function CctvRequests({profile}) {
         for(const f of entries){uploaded.push(f.path);await uploadObject(f.file,f.path,setProgress)}
       }
       rpcStarted=true
-      const response=await supabase.rpc(useLprReview?'cr_save_revision_with_lpr_review':'cr_save_submitted_revision',{
-        ...(useLprReview?{p_review:normalizeLprReview(form.cr_lpr_review)}:{}),
-        p_case_id:active.id,p_expected_revision:active.cr_edit_revision,p_payload:payload,p_lpa:pLpa,p_officer_ids:officerIds.slice(0,1),
+      const response=await supabase.rpc('cr_save_submitted_section',{
+        p_case_id:active.id,p_expected_revision:active.cr_edit_revision,p_section:editingSubmitted,
+        p_payload:editingSubmitted==='incident'?payload:{},
+        p_lpa:['incident','lpr'].includes(editingSubmitted)?pLpa:{},
+        p_officer_ids:editingSubmitted==='officers'?officerIds.slice(0,1):[],
         p_uploads:entries.map(({file,...meta})=>meta),p_remove_ids:pendingDeletes,
+        p_review:editingSubmitted==='lpr'?normalizeLprReview(form.cr_lpr_review):{},
       })
       if(response.error){rollbackConfirmed=/^[0-9A-Z]{5}$/.test(String(response.error.code||''));throw response.error}
       data=response.data
-      if(!data?.case?.id||data.case.status!=='submitted')throw new Error('ไม่ได้รับผลยืนยันการบันทึก กรุณาเปิดเคสใหม่')
+      if(data?.case?.id!==active.id||data.case.status!=='submitted'||data.section!==editingSubmitted||!Array.isArray(data.officers)||!Array.isArray(data.files))throw new Error('ไม่ได้รับผลยืนยันการบันทึก กรุณาเปิดเคสใหม่')
     }catch(e){
       // A timeout may mean the transaction actually succeeded. Never delete a registered file.
       if(uploaded.length&&(!rpcStarted||rollbackConfirmed)){
@@ -656,6 +699,7 @@ export default function CctvRequests({profile}) {
       throw e
     }finally{setProgress(0)}
     const updated=data.case,d=data.lpa||{}
+    setOfficerIds(data.officers.map(o=>o.officer_id).slice(0,1))
     const picks={plate:d.plate_image_id||'',face:d.face_image_id||'',overview:d.overview_image_id||''}
     setActive(updated);setForm({...blankForm(updated.center_id),...updated,event_type_code:updated.event_type_code||''})
     setCaseFiles(data.files||[]);setLpaSubtype(d.subtype||'');setPlateLetters(d.plate_letters||'');setPlateNumber(d.plate_number||'');setPlateProvince(d.plate_province||'');setLprSelections(picks);setLprSavedSelections({...picks});setLprRefresh(n=>n+1);resetRevision()
@@ -666,13 +710,56 @@ export default function CctvRequests({profile}) {
       catch(e){cleanupWarning=` · ลบรายการแล้ว แต่ล้าง Storage ไม่สำเร็จ: ${errMessage(e)}`}
     }
     await reload()
-    setMessage(`บันทึกการแก้ไข ${caseLabel(updated)} สำเร็จ · สถานะส่งแล้ว${cleanupWarning}`)
+    setMessage(`บันทึก${SECTION_LABELS[editingSubmitted]} ${caseLabel(updated)} สำเร็จ · สถานะส่งแล้ว${cleanupWarning}`)
     return updated
   }
   const cancelRevision = () => {
     if(isRevision&&window.confirm('ยกเลิกการแก้ไขที่ยังไม่ได้บันทึก?'))openCase(active)
   }
+  // CCTV_REQUESTS_OFFICER_EDIT_V1: update the registry, never the case selection.
+  const canEditOfficer = o => Boolean((!isRevision||editingSubmitted==='officers') && o && o.is_active && canEdit && profile?.active !== false &&
+    [1,2,4,7,8,9].includes(Number(o.center_id)) &&
+    Number(o.center_id) === Number(form.center_id) &&
+    (manager || Number(o.center_id) === Number(profile?.center_id)))
+  const openOfficerEdit = o => {
+    if (busy || !listReady || !canEditOfficer(o)) return
+    setNewOfficer(false)
+    setOfficerEditError('')
+    setOfficerEdit({id:o.id, center_id:Number(o.center_id),
+      rank_name:o.rank_name||'', full_name:o.full_name||'', position_name:o.position_name||'',
+      affiliation:o.affiliation||'', phone_number:o.phone_number||''})
+  }
+  const saveOfficerEdit = async () => {
+    if (busy || !listReady || !officerEdit) return
+    const edit = officerEdit
+    const original = officers.find(o => o.id === edit.id)
+    if (!canEditOfficer(original) || Number(original.center_id) !== edit.center_id) {
+      setOfficerEditError('ไม่พบเจ้าหน้าที่หรือไม่มีสิทธิ์แก้ไข กรุณารีเฟรชข้อมูล'); return
+    }
+    const fields = ['rank_name','full_name','position_name','affiliation','phone_number']
+    const limits = [100,200,255,255,50]
+    const values = Object.fromEntries(fields.map(k => [k,String(edit[k]??'').trim() || null]))
+    if (!values.full_name) {setOfficerEditError('กรุณากรอกชื่อ-สกุล'); return}
+    if (fields.some((k,i) => Array.from(values[k]||'').length > limits[i])) {
+      setOfficerEditError('ข้อมูลยาวเกินที่กำหนด'); return
+    }
+    setBusy('officer'); setOfficerEditError(''); setError(''); setMessage('')
+    try {
+      const {data:id,error:rpcError} = await supabase.rpc('cctv_request_save_officer', {
+        p_center_id:edit.center_id, p_officer_id:edit.id, p_full_name:values.full_name,
+        p_rank_name:values.rank_name, p_position_name:values.position_name,
+        p_affiliation:values.affiliation, p_phone_number:values.phone_number,
+      })
+      if (rpcError) throw rpcError
+      if (id !== edit.id) throw new Error('ไม่ได้รับ ID ยืนยัน กรุณารีเฟรชทะเบียนก่อนบันทึกซ้ำ')
+      setOfficers(previous => previous.map(o => o.id === edit.id ? {...o,...values} : o))
+      setOfficerEdit(null)
+      setMessage('บันทึกข้อมูลทะเบียนเจ้าหน้าที่แล้ว · ไม่เปลี่ยนข้อมูลขณะส่งเคสเดิม')
+    } catch(e) {setOfficerEditError(errMessage(e))}
+    finally {setBusy('')}
+  }
   const addOfficer = async () => {
+    if(officerReadOnly||busy)return
     if(!officerForm.full_name.trim()) {setError('กรอกชื่อ-สกุลก่อนค่ะ');return}
     setBusy('officer');setError('')
     try{
@@ -741,7 +828,7 @@ export default function CctvRequests({profile}) {
       source.target.value = ''
     }
 
-    if(!files.length||readOnly||busy)return
+    if(!files.length||evidenceReadOnly||busy)return
     if(isRevision){stageRevisionFiles(files);return}
     if(files.some(f=>!fileType(f))) {setError('พบไฟล์ชนิดที่ไม่รองรับ');return}
     const pendingBytes=files.reduce((n,f)=>n+f.size,0)
@@ -762,7 +849,7 @@ export default function CctvRequests({profile}) {
     }finally{setBusy('');setProgress(0)}
   }
   const removeFile = async f => {
-    if(readOnly||busy)return
+    if(evidenceReadOnly||busy)return
     if(isRevision){stageRevisionDelete(f);return}
     if(!window.confirm(`ลบหลักฐาน ${f.file_name} ?`))return
     setBusy('delete');setError('')
@@ -962,7 +1049,7 @@ export default function CctvRequests({profile}) {
   const visibleCases=useMemo(()=>cases.filter(c=>
     [caseLabel(c),c.camera_ip,c.operator_name,c.event_description].some(v=>
       String(v||'').toLowerCase().includes(search.toLowerCase()))
-  ),[cases,search])
+  ).sort((a,b)=>compareCaseReferences(a,b,canChooseCenter&&center===0)),[cases,search,canChooseCenter,center])
   const zipRangeValid = !zipFrom || !zipTo || zipFrom <= zipTo
   const zipCases = useMemo(()=>cases.filter(c=>
     (zipStatus==='all' || c.status===zipStatus) &&
@@ -983,10 +1070,18 @@ export default function CctvRequests({profile}) {
   const caseMembers=operatorMembers.filter(m=>Number(m.center_id)===Number(form.center_id))
   const selectedOfficerNames=caseOfficers.filter(o=>officerIds.includes(o.id))
 
-  const renderSaveActions = () => isRevision ? <>
-    <button type="button" className="cr-btn cr-save-revision" disabled={Boolean(busy)} onClick={()=>saveCase()}><Save size={16}/> บันทึกการแก้ไข</button>
-    <button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={cancelRevision}>ยกเลิกการแก้ไข</button>
-  </> : !readOnly && active?.status==='draft' ? <>
+  const sectionActions = section => {
+    if(!saved || !canEdit || profile?.active===false || active?.status!=='submitted')return null
+    if(isRevision && editingSubmitted!==section)return null
+    if(!isRevision)return <button type="button" className="cr-btn cr-edit-revision" disabled={Boolean(busy)||!listReady}
+      onClick={()=>openCase(active,section)}><Pencil size={15}/> แก้ไข</button>
+    return <div className="cr-section-edit-actions">
+      <button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={cancelRevision}>ยกเลิก</button>
+      <button type="button" className="cr-btn cr-save-revision" disabled={Boolean(busy)||(editingSubmitted==='officers'&&(Boolean(officerEdit)||newOfficer))} onClick={()=>saveCase()}><Save size={15}/> บันทึกการแก้ไข</button>
+    </div>
+  }
+  const sectionFooter = section => isRevision&&editingSubmitted===section ? <div className="cr-section-edit-footer">{sectionActions(section)}</div> : null
+  const renderSaveActions = () => !readOnly && active?.status==='draft' ? <>
     <button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={()=>saveCase()}><Save size={16}/> บันทึกแบบร่าง</button>
     <button type="button" className="cr-btn cr-primary" disabled={!saved||Boolean(busy)} onClick={submit}><Send size={16}/> ส่งเคส</button>
   </> : null
@@ -1081,7 +1176,7 @@ export default function CctvRequests({profile}) {
           <td>
             <div className="cr-case-row-actions">
               {['draft','submitted'].includes(c.status)&&<button type="button" className="cr-btn cr-line-button" disabled={Boolean(busy)} onClick={()=>setLineCaseId(c.id)}><Share2 size={15}/> แชร์ LINE</button>}
-              <button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={()=>openCase(c)}>เปิดเคส</button>
+              <button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={()=>openCase(c)}>ดูเคส</button>
               {canDeleteAny&&(role==='admin'||Number(c.center_id)===Number(profile?.center_id))&&<button type="button" className="cr-btn cr-case-danger" disabled={Boolean(busy)} onClick={()=>removeCase(c)} title="ลบใบคำร้องและหลักฐานอย่างถาวร"><Trash2 size={15}/> ลบ</button>}
             </div>
           </td></tr>)}
@@ -1091,7 +1186,7 @@ export default function CctvRequests({profile}) {
     </> : <fieldset disabled={Boolean(busy)} style={{display:'contents'}}>
       <div className="cr-panel cr-heading"><div><b>{saved?caseLabel(active):'สร้างเคสใหม่'}</b><span className={`cr-status cr-${active.status}`}>{active.status==='submitted'?'ส่งแล้ว':'แบบร่าง'}</span></div>
 
-        <div className="cr-header-case">
+        {!isRevision&&active.status!=='submitted'&&<div className="cr-header-case">
           <Field label="เลขเคส (รายเดือน / สะสม)" required>
             <input
               name="case_reference"
@@ -1104,27 +1199,27 @@ export default function CctvRequests({profile}) {
               onChange={e => setField('case_reference', e.target.value)}
             />
           </Field>
-        </div>
+        </div>}
 
         <div className="cr-actions">
           <button type="button" className="cr-btn" disabled={!saved||Boolean(busy)||isRevision} onClick={()=>downloadZip([active])}><Download size={16}/> ZIP รายเคส</button>
           {saved&&!isRevision&&['draft','submitted'].includes(active.status)&&<button type="button" className="cr-btn cr-line-button" disabled={Boolean(busy)} title="แชร์ข้อมูลล่าสุดที่บันทึกแล้ว" onClick={()=>setLineCaseId(active.id)}><Share2 size={16}/> แชร์ LINE</button>}
-          {saved&&canEdit&&active.status==='submitted'&&!isRevision&&<button type="button" className="cr-btn cr-edit-revision" disabled={Boolean(busy)} onClick={()=>openCase(active,true)}><Pencil size={16}/> แก้ไขข้อมูล</button>}
           {renderSaveActions()}
         </div>
-        {isRevision&&<div className="cr-revision-note">กำลังแก้ไขเคสที่ส่งแล้ว · ข้อมูลและการเพิ่ม/ลบหลักฐานจะบันทึกเมื่อกดบันทึกการแก้ไข</div>}
+        {isRevision&&<div className="cr-revision-note">กำลังแก้ไข: {SECTION_LABELS[editingSubmitted]} · หัวข้ออื่นเป็นโหมดดูข้อมูล</div>}
         {active.cr_last_edited_at&&<small className="cr-muted">แก้ไขล่าสุด {new Date(active.cr_last_edited_at).toLocaleString('th-TH',{timeZone:'Asia/Bangkok'})}</small>}
       </div>
-      <div className="cr-panel"><h3>1. ข้อมูลเหตุการณ์</h3><div className="cr-grid">
+      <div className="cr-panel"><div className="cr-section-head"><h3>1. ข้อมูลเหตุการณ์</h3>{sectionActions('incident')}</div><div className="cr-grid">
+        {active.status==='submitted'&&<Field label="เลขเคส (รายเดือน / สะสม)" required><input type="text" autoComplete="off" maxLength={25} disabled={incidentReadOnly} value={form.case_reference||''} onChange={e=>setField('case_reference',e.target.value)}/></Field>}
         <Field label="ศูนย์"><select value={form.center_id} disabled>{Object.entries(CENTER_NAMES).map(([id,n])=><option key={id} value={id}>{n}</option>)}</select></Field>
 
        
         
 
-        <Field label="วันที่รายงาน (ชั่วโมงที่ 8)" required><input type="date" disabled={readOnly} value={form.report_date||''} onChange={e=>setField('report_date',e.target.value)}/></Field>
-        <Field label="กะรายงาน (ชั่วโมงที่ 8)" required><select disabled={readOnly} value={form.shift||''} onChange={e=>setField('shift',e.target.value)}>{Object.entries(SHIFTS).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></Field>
+        <Field label="วันที่รายงาน (ชั่วโมงที่ 8)" required><input type="date" disabled={incidentReadOnly} value={form.report_date||''} onChange={e=>setField('report_date',e.target.value)}/></Field>
+        <Field label="กะรายงาน (ชั่วโมงที่ 8)" required><select disabled={incidentReadOnly} value={form.shift||''} onChange={e=>setField('shift',e.target.value)}>{Object.entries(SHIFTS).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></Field>
         <Field label="Operator" required>
-          <select disabled={readOnly} value={form.operator_name||''}
+          <select disabled={incidentReadOnly} value={form.operator_name||''}
             onChange={e=>setField('operator_name',e.target.value)}>
             <option value="">เลือก Operator ผู้ทำเคส</option>
             {form.operator_name && !caseMembers.some(m=>m.name===form.operator_name) &&
@@ -1136,22 +1231,22 @@ export default function CctvRequests({profile}) {
         </Field>
 
 
-        <Field label="ที่มา Alarm" required><select disabled={readOnly} value={form.alarm_source||''} onChange={e=>setField('alarm_source',e.target.value)}><option value="ใบคำร้อง">ใบคำร้อง</option><option value="LPR">LPR</option></select></Field>
-        <Field label="วันที่เขียนคำร้อง" required><input type="date" disabled={readOnly} value={form.record_date||''} onChange={e=>setField('record_date',e.target.value)}/></Field>
+        <Field label="ที่มา Alarm" required><select disabled={incidentReadOnly} value={form.alarm_source||''} onChange={e=>setField('alarm_source',e.target.value)}><option value="ใบคำร้อง">ใบคำร้อง</option><option value="LPR">LPR</option></select></Field>
+        <Field label="วันที่เขียนคำร้อง" required><input type="date" disabled={incidentReadOnly} value={form.record_date||''} onChange={e=>setField('record_date',e.target.value)}/></Field>
 
-        <Field label="เวลาเขียนคำร้อง" required><input type="time" disabled={readOnly} value={form.record_time||''} onChange={e=>setField('record_time',e.target.value)}/></Field>
-        <Field label="ประเภทเหตุ" required><select disabled={readOnly} value={form.event_type_code||''} onChange={e=>setField('event_type_code',e.target.value)}><option value="">เลือกประเภทเหตุ</option>{EVENT_TYPES.map(t=><option key={t.value} value={t.value}>{t.label}</option>)}</select></Field>
+        <Field label="เวลาเขียนคำร้อง" required><input type="time" disabled={incidentReadOnly} value={form.record_time||''} onChange={e=>setField('record_time',e.target.value)}/></Field>
+        <Field label="ประเภทเหตุ" required><select disabled={incidentReadOnly} value={form.event_type_code||''} onChange={e=>setField('event_type_code',e.target.value)}><option value="">เลือกประเภทเหตุ</option>{EVENT_TYPES.map(t=><option key={t.value} value={t.value}>{t.label}</option>)}</select></Field>
 
 
 
         
-        <Field label="วันที่เกิดเหตุ" required><input type="date" disabled={readOnly} value={form.event_date||''} onChange={e=>setField('event_date',e.target.value)}/></Field>
-        <Field label="เวลาเกิดเหตุ" required><input type="time" disabled={readOnly} value={form.event_time||''} onChange={e=>setField('event_time',e.target.value)}/></Field>
-        <Field label="CCTV แห่งชาติ" required><select disabled={readOnly} value={form.national_cctv_unit||''} onChange={e=>setField('national_cctv_unit',e.target.value)}><option value="">เลือกประเภท</option>{['ป้องกันปราบปราม','สืบสวนสอบสวน','จราจร'].map(n=><option key={n}>{n}</option>)}</select></Field>
+        <Field label="วันที่เกิดเหตุ" required><input type="date" disabled={incidentReadOnly} value={form.event_date||''} onChange={e=>setField('event_date',e.target.value)}/></Field>
+        <Field label="เวลาเกิดเหตุ" required><input type="time" disabled={incidentReadOnly} value={form.event_time||''} onChange={e=>setField('event_time',e.target.value)}/></Field>
+        <Field label="CCTV แห่งชาติ" required><select disabled={incidentReadOnly} value={form.national_cctv_unit||''} onChange={e=>setField('national_cctv_unit',e.target.value)}><option value="">เลือกประเภท</option>{['ป้องกันปราบปราม','สืบสวนสอบสวน','จราจร'].map(n=><option key={n}>{n}</option>)}</select></Field>
 
-        <Field label="IP Address กล้อง" required><div className="cr-input-icon"><input disabled={readOnly} value={form.camera_ip||''} onChange={e=>{++cameraSeq.current;setField('camera_ip',e.target.value);setCamera(null)}} onBlur={findCamera} placeholder="10.x.x.x"/>{!readOnly&&<button type="button" title="ค้นหากล้อง" onClick={findCamera}><Camera size={16}/></button>}</div></Field>
+        <Field label="IP Address กล้อง" required><div className="cr-input-icon"><input disabled={incidentReadOnly} value={form.camera_ip||''} onChange={e=>{++cameraSeq.current;setField('camera_ip',e.target.value);setCamera(null)}} onBlur={findCamera} placeholder="10.x.x.x"/>{!incidentReadOnly&&<button type="button" title="ค้นหากล้อง" onClick={findCamera}><Camera size={16}/></button>}</div></Field>
         <Field label="พิกัดจากทะเบียนกล้อง"><div className="cr-coordinates">Lat {camera?.latitude ?? (form.camera_ip===active?.camera_ip ? form.latitude : null) ?? '-'} · Long {camera?.longitude ?? (form.camera_ip===active?.camera_ip ? form.longitude : null) ?? '-'}</div></Field>
-        <Field label="รายละเอียดเหตุการณ์"><textarea disabled={readOnly} rows="3" value={form.event_description||''} onChange={e=>setField('event_description',e.target.value)}/></Field>
+        <Field label="รายละเอียดเหตุการณ์"><textarea disabled={incidentReadOnly} rows="3" value={form.event_description||''} onChange={e=>setField('event_description',e.target.value)}/></Field>
       </div>{camera&&<div className="cr-note">กล้อง: {camera.name} / {camera.service_box||'-'} {camera.latitude==null||camera.longitude==null?' — พิกัดยังไม่ครบ':''}</div>}
 
       {Number(form.event_type_code) === 4 && (
@@ -1159,7 +1254,7 @@ export default function CctvRequests({profile}) {
           <div className="cr-grid">
         {Number(form.event_type_code) === 4 && (
           <Field label="หัวข้อย่อย LPA/AI" required>
-            <select value={lpaSubtype} disabled={readOnly} onChange={e => {
+            <select value={lpaSubtype} disabled={incidentReadOnly} onChange={e => {
               if(e.target.value!==lpaSubtype)setField('cr_lpr_review',{})
               setLpaSubtype(e.target.value)
               if (e.target.value === 'LPR') setField('alarm_source', 'LPR')
@@ -1171,16 +1266,16 @@ export default function CctvRequests({profile}) {
         )}
         {Number(form.event_type_code) === 4 && lpaSubtype === 'LPR' && <>
           <Field label="หมวดอักษรทะเบียน" required>
-            <input value={plateLetters} disabled={readOnly} maxLength={20}
+            <input value={plateLetters} disabled={incidentReadOnly} maxLength={20}
               placeholder="เช่น ขฌ" onChange={e=>{setPlateLetters(e.target.value);setField('cr_lpr_review',{})}}/>
           </Field>
           <Field label="เลขทะเบียนรถ" required>
-            <input value={plateNumber} disabled={readOnly} maxLength={7}
+            <input value={plateNumber} disabled={incidentReadOnly} maxLength={7}
               inputMode="numeric" placeholder="เช่น 1120"
               onChange={e=>{setPlateNumber(e.target.value);setField('cr_lpr_review',{})}}/>
           </Field>
           <Field label="จังหวัดทะเบียน" required>
-            <select value={plateProvince} disabled={readOnly} onChange={e=>{setPlateProvince(e.target.value);setField('cr_lpr_review',{})}}>
+            <select value={plateProvince} disabled={incidentReadOnly} onChange={e=>{setPlateProvince(e.target.value);setField('cr_lpr_review',{})}}>
               <option value="">เลือกจังหวัด</option>
               {LPR_PROVINCES.map(p=><option key={p} value={p}>{p}</option>)}
             </select>
@@ -1189,47 +1284,57 @@ export default function CctvRequests({profile}) {
           </div>
         </div>
       )}
+{sectionFooter('incident')}
 </div>
-      <div className="cr-panel"><div className="cr-section-head"><h3>2. เจ้าหน้าที่ผู้ขอ ({officerIds.length})</h3>{!readOnly&&<button className="cr-btn" onClick={()=>setNewOfficer(v=>!v)}><UserPlus size={16}/> เพิ่มเจ้าหน้าที่</button>}</div>
-      
-        
+      <div className="cr-panel"><div className="cr-section-head"><h3>2. เจ้าหน้าที่ผู้ขอ ({officerIds.length})</h3><div className="cr-officer-head-actions">{sectionActions('officers')}{!officerReadOnly&&<button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={()=>{setOfficerEdit(null);setOfficerEditError('');setNewOfficer(v=>!v)}}><UserPlus size={16}/> เพิ่มเจ้าหน้าที่</button>}</div></div>
       <div className="cr-officers">
         {caseOfficers.map(o => (
-          <label key={o.id} className="cr-officer">
-            <input
-              type="radio"
-              name="request-officer"
-              disabled={readOnly}
-              checked={officerIds.includes(o.id)}
-              onChange={() => setOfficerIds([o.id])}
-            />
-
-            <span>
-              <b>
-                {o.rank_name || ''} {o.full_name}
-              </b>
-
-              <small>
-                {o.position_name || '-'} ·{' '}
-                {o.affiliation || '-'} ·{' '}
-                {o.phone_number || '-'}
-              </small>
-            </span>
-          </label>
+          <div key={o.id} className={`cr-officer cr-officer-card-editable ${officerIds.some(id=>String(id)===String(o.id))?'cr-officer-selected':''}`}>
+            <label className="cr-officer-pick">
+              <input type="radio" name="request-officer" disabled={officerReadOnly||Boolean(busy)}
+                checked={officerIds.some(id=>String(id)===String(o.id))} onChange={()=>setOfficerIds([o.id])}/>
+              <span><b>{o.rank_name || ''} {o.full_name}</b>
+                <small>{o.position_name || '-'} · {o.affiliation || '-'} · {o.phone_number || '-'}</small>
+                {officerIds.some(id=>String(id)===String(o.id))&&<small className="cr-officer-selected-text">ผู้ขอของเคสนี้</small>}
+              </span>
+            </label>
+            {canEditOfficer(o)&&<button type="button" className="cr-btn cr-officer-edit-button"
+              title="แก้ไขข้อมูลทะเบียนเจ้าหน้าที่" aria-label={`แก้ไขข้อมูล ${o.full_name}`}
+              disabled={Boolean(busy)||!listReady} onClick={()=>openOfficerEdit(o)}>
+              <Pencil size={15}/> <span>แก้ไข</span>
+            </button>}
+          </div>
         ))}
       </div>
-
-                
-        {!caseOfficers.length&&<p className="cr-muted">ยังไม่มีรายชื่อในทะเบียนของศูนย์นี้</p>}
-        {newOfficer&&!readOnly&&<div className="cr-officer-add cr-grid">{[['rank_name','ยศ'],['full_name','ชื่อ-สกุล'],['position_name','ตำแหน่ง'],['affiliation','สังกัด'],['phone_number','เบอร์โทร']].map(([key,label])=><Field key={key} label={label}><input value={officerForm[key]} onChange={e=>setOfficerForm(v=>({...v,[key]:e.target.value}))}/></Field>)}<button className="cr-btn cr-primary" disabled={Boolean(busy)} onClick={addOfficer}><Plus size={16}/> บันทึกเจ้าหน้าที่</button></div>}
-        {readOnly&&active.officers_snapshot?.length>0&&<p className="cr-muted">ข้อมูลผู้ขอขณะส่งเคส: {active.officers_snapshot.map(x=>`${x.rank_name||''} ${x.full_name}`).join(', ')}</p>}
-      </div>
-      <div className="cr-panel"><div className="cr-section-head"><h3>3. หลักฐานแนบเคส</h3><b>{readableSize(fileBytes)} / 200 MB</b></div>
+      {!caseOfficers.length&&<p className="cr-muted">ยังไม่มีรายชื่อในทะเบียนของศูนย์นี้</p>}
+      {officerEdit&&canEditOfficer(caseOfficers.find(o=>o.id===officerEdit.id))&&(
+        <div className="cr-officer-edit-form">
+          <div className="cr-officer-edit-head"><h4>แก้ไขข้อมูลเจ้าหน้าที่</h4>
+            <p>แก้ทะเบียนรายเดิม ไม่เปลี่ยนข้อมูลเคสที่ส่งแล้ว</p></div>
+          <div className="cr-grid">
+            {[["rank_name","ยศ",100],["full_name","ชื่อ-สกุล",200],["position_name","ตำแหน่ง",255],["affiliation","สังกัด",255],["phone_number","เบอร์โทร",50]].map(([key,label,max])=>(
+              <Field key={key} label={label}><input maxLength={max} disabled={Boolean(busy)}
+                type={key==='phone_number'?'tel':'text'} value={officerEdit[key]}
+                onChange={e=>{const value=e.target.value;setOfficerEdit(old=>old?{...old,[key]:value}:old);setOfficerEditError('')}}/></Field>
+            ))}
+          </div>
+          {officerEditError&&<p role="alert" className="cr-officer-edit-error">{officerEditError}</p>}
+          <div className="cr-officer-edit-actions">
+            <button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={()=>{setOfficerEdit(null);setOfficerEditError('')}}>ยกเลิก</button>
+            <button type="button" className="cr-btn cr-primary" disabled={Boolean(busy)||!listReady||!officerEdit.full_name.trim()} onClick={saveOfficerEdit}><Save size={16}/> {busy==='officer'?'กำลังบันทึก...':'บันทึกการแก้ไข'}</button>
+          </div>
+        </div>
+      )}
+        {newOfficer&&!officerReadOnly&&<div className="cr-officer-add cr-grid">{[['rank_name','ยศ'],['full_name','ชื่อ-สกุล'],['position_name','ตำแหน่ง'],['affiliation','สังกัด'],['phone_number','เบอร์โทร']].map(([key,label])=><Field key={key} label={label}><input value={officerForm[key]} onChange={e=>setOfficerForm(v=>({...v,[key]:e.target.value}))}/></Field>)}<button className="cr-btn cr-primary" disabled={Boolean(busy)} onClick={addOfficer}><Plus size={16}/> บันทึกเจ้าหน้าที่</button></div>}
+        {officerReadOnly&&active.officers_snapshot?.length>0&&<p className="cr-muted">ข้อมูลผู้ขอขณะส่งเคส: {active.officers_snapshot.map(x=>`${x.rank_name||''} ${x.full_name}`).join(', ')}</p>}
+      {sectionFooter('officers')}
+</div>
+      <div className="cr-panel"><div className="cr-section-head"><h3>3. หลักฐานแนบเคส</h3><div className="cr-actions"><b>{readableSize(fileBytes)} / 200 MB</b>{sectionActions('evidence')}</div></div>
         <div className="cr-usage"><div style={{width:`${Math.min(100,(fileBytes/LIMIT)*100)}%`}}/></div>
         {!saved&&<p className="cr-muted">บันทึกแบบร่างก่อน จึงจะแนบไฟล์ได้</p>}
         
         
-        {saved && !readOnly && (
+        {saved && !evidenceReadOnly && (
           <label
             className={`cr-upload ${isDragging ? 'cr-dragging' : ''}`}
             onDragEnter={e => {
@@ -1324,22 +1429,27 @@ export default function CctvRequests({profile}) {
         ) : f.file_type === 'video' ? <Video/> : <FileText/>}<div><b>{f.file_name}</b><small>{f.file_type} · {readableSize(f.file_size_bytes)}</small></div>
           
           <button className="cr-btn" disabled={Boolean(busy)} onClick={()=>downloadFile(f)} title="ดาวน์โหลด"><Download size={16}/></button>
-          {!readOnly&&<button className="cr-btn" disabled={Boolean(busy)} onClick={()=>removeFile(f)} title="ลบ"><Trash2 size={16}/></button>}
+          {!evidenceReadOnly&&<button className="cr-btn" disabled={Boolean(busy)} onClick={()=>removeFile(f)} title="ลบ"><Trash2 size={16}/></button>}
         </div>)}</div>
         {isRevision&&pendingDeletes.length>0&&<p className="cr-revision-note">รอลบ {pendingDeletes.length} ไฟล์ · ยกเลิกการแก้ไขเพื่อคืนรายการเดิม</p>}
-        {isRevision&&pendingAdds.length>0&&<div className="cr-files"><b>ไฟล์ใหม่รอบันทึก ({pendingAdds.length})</b>{pendingAdds.map(f=><div className="cr-file" key={f.id}>
+        {isRevision&&editingSubmitted==='evidence'&&pendingAdds.length>0&&<div className="cr-files"><b>ไฟล์ใหม่รอบันทึก ({pendingAdds.length})</b>{pendingAdds.map(f=><div className="cr-file" key={f.id}>
           {pendingThumbs[f.id]?<img className="cr-staged-thumb" src={pendingThumbs[f.id]} alt=""/>:f.file_type==='video'?<Video/>:<FileText/>}
           <div><b>{f.file_name}</b><small>{readableSize(f.file_size_bytes)} · ยังไม่ได้อัปโหลด</small></div>
           <button type="button" className="cr-btn" onClick={()=>stageRevisionDelete(f)} title="นำออกจากรายการรอบันทึก"><Trash2 size={16}/></button>
         </div>)}</div>}
-      </div>
+      {sectionFooter('evidence')}
+</div>
             {Number(form.event_type_code) === 4 && lpaSubtype === 'LPR' && (
         <CctvLprMonthlyReport
           supabase={supabase} bucket={BUCKET}
           active={active} caseFiles={revisionFiles} evidenceThumbs={{...evidenceThumbs,...pendingThumbs}}
           selections={lprSelections} setSelections={setLprSelections}
           reportRef={lprReportRef} onGenerate={lprImage} onCopy={lprCopy}
-          canGenerate={canGenerateLpr} canCopy={canRenderLpr} readOnly={readOnly}
+          canGenerate={canGenerateLpr} canCopy={canRenderLpr} readOnly={lprReadOnly}
+          sectionActions={sectionActions('lpr')}
+          sectionFooter={sectionFooter('lpr')}
+          pendingReports={isRevision&&editingSubmitted==='lpr'?pendingAdds:[]}
+          onRemovePendingReport={stageRevisionDelete}
           busy={busy} refreshKey={lprRefresh}
           centerNames={CENTER_NAMES}
           review={form.cr_lpr_review} onReviewChange={value=>setField('cr_lpr_review',value)}

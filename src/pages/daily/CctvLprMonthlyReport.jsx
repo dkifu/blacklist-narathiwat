@@ -1,3 +1,4 @@
+// CCTV_REQUESTS_SECTION_EDIT_V1
 // CCTV_LPR_TOOLBAR_ALIGN_V1
 // CCTV_LPR_SAVE_COPY_IMAGE_V1
 // CCTV_LPR_HEADER_DESIGN_V1
@@ -144,7 +145,7 @@ function Evidence({src,label,Icon,onOpen}) {
   return <div className="cr-lpr2-photo"><div className="cr-lpr2-photo-label"><Icon size={24}/>{label}</div>
     <div className="cr-lpr2-photo-frame">{src?<img src={src} alt={label} draggable={false} onLoad={e=>{const el=e.currentTarget;setSize({src,w:el.naturalWidth||1,h:el.naturalHeight||1,frameW:Math.max(1,el.parentElement.clientWidth-12),frameH:Math.max(1,el.parentElement.clientHeight-12)})}} onClick={()=>onOpen({src,label})} style={size?{width:Math.round(size.w*ratio),height:Math.round(size.h*ratio)}:{maxWidth:'100%',maxHeight:'100%'}}/>:<span>ไม่มีภาพ / เปิดภาพไม่ได้</span>}</div></div>
 }
-export default function CctvLprMonthlyReport({supabase,bucket,active,caseFiles,evidenceThumbs,selections,setSelections,reportRef,onGenerate,onCopy,canGenerate,canCopy,readOnly,busy,refreshKey,centerNames,review:rawReview,onReviewChange,plateLetters,plateNumber,plateProvince}) {
+export default function CctvLprMonthlyReport({supabase,bucket,active,caseFiles,evidenceThumbs,selections,setSelections,reportRef,onGenerate,onCopy,canGenerate,canCopy,readOnly,busy,refreshKey,centerNames,review:rawReview,onReviewChange,plateLetters,plateNumber,plateProvince,sectionActions,sectionFooter,pendingReports=[],onRemovePendingReport}) {
   const [report,setReport]=useState(null),[imageUrls,setImageUrls]=useState({}),[reviews,setReviews]=useState({})
   const [loading,setLoading]=useState(false),[loadError,setLoadError]=useState(''),[manualRefresh,setManualRefresh]=useState(0)
   const [matches,setMatches]=useState([]),[lookupState,setLookupState]=useState('idle'),[lookupError,setLookupError]=useState(''),[matchId,setMatchId]=useState(''),[lookupRefresh,setLookupRefresh]=useState(0)
@@ -336,6 +337,7 @@ export default function CctvLprMonthlyReport({supabase,bucket,active,caseFiles,e
   return <div className="cr-panel cr-lpr-monthly-panel cr-lpr2-panel">
     <div className="cr-section-head"><h3>4. รายงานภาพ LPR พิเศษ (สะสมรายเดือน)</h3><div className="cr-actions">
       <button type="button" className="cr-btn" disabled={!caseId||loading} onClick={()=>setManualRefresh(n=>n+1)}><RefreshCw size={15}/> รีเฟรชประวัติ</button>
+      {sectionActions}
     </div></div>
     <p className="cr-muted">ประวัติสะสมรถทะเบียนเดียวกัน ศูนย์เดียวกัน และเดือนที่เกิดเหตุเดียวกัน · รายงานเพิ่มความสูงตามจำนวน Alert</p>
     <div className="cr-lpr2-editor"><h4><Database size={17}/> ข้อมูล Blacklist ของใบคำร้องนี้</h4>
@@ -380,6 +382,8 @@ export default function CctvLprMonthlyReport({supabase,bucket,active,caseFiles,e
         <button type="button" className="cr-btn cr-lpr2-copy-button" disabled={!canCopyExport||Boolean(busy)} onClick={copyReport} title="คัดลอกภาพ PNG ไปยัง Clipboard"><Copy size={17}/> {busy==='report-copy'?'กำลังคัดลอก…':'คัดลอกภาพ'}</button>
       </div>
     </div>
+    {pendingReports.length>0&&<div className="cr-section-pending-lpr"><b>ภาพรายงานรอบันทึก ({pendingReports.length})</b>{pendingReports.map(f=><div className="cr-file" key={f.id}><span>{f.file_name}</span><button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={()=>onRemovePendingReport?.(f)}>นำออก</button></div>)}</div>}
+    {sectionFooter}
     <div className="cr-lpr2-viewport" ref={viewport}><div className="cr-lpr2-fit" style={{width:reportWidth*scale,height:sheetHeight*scale}}><div className="cr-lpr2-sheet" ref={reportRef} style={{transform:`scale(${scale})`}}>
       <header className="cr-lpr2-head"><div className="cr-lpr2-head-icon">{centerLogo?<img src={centerLogo} alt="โลโก้ศูนย์" onError={()=>setLogoResult(old=>old.center===logoCenter?{center:logoCenter,state:'error',url:''}:old)}/>:<Camera size={70}/>}</div><div className="cr-lpr2-head-main"><small>CCTV · LPR MONTHLY REPORT</small><h2>รายงานเฝ้าระวังรถ LPR</h2><span>ศูนย์ {centerNames[report?.center_id]||centerNames[active?.center_id]||'—'} | ประจำเดือน {monthName(report?.month)}</span></div><div className="cr-lpr2-count"><div className="cr-lpr2-count-icon"><Car size={40} aria-hidden="true"/></div><div className="cr-lpr2-count-content"><span className="cr-lpr2-count-label">ตรวจพบทั้งหมด</span><strong><span className="cr-lpr2-count-number">{events.length}</span><span className="cr-lpr2-count-unit">ครั้ง</span></strong></div></div><div className="cr-lpr2-month"><CalendarDays size={42}/><div>เดือนรายงาน<b>{monthName(report?.month)}</b></div></div></header>
       <main className="cr-lpr2-content"><div className="cr-lpr2-summary" style={{'--lpr-target-width':`${targetPercent}%`}}><section className="cr-lpr2-section"><SectionTitle Icon={Car}>ข้อมูลรถเป้าหมาย</SectionTitle><div className="cr-lpr2-target"><div><b>ทะเบียนรถ</b><strong>{reportPlate}</strong></div>{TARGET_FIELDS.map(([k,label])=><div key={k}><b>{label}</b><span>{shownReview[k]||'—'}</span></div>)}</div><small className="cr-lpr2-source">ข้อมูลประกอบจากใบคำร้อง {active?.case_reference||'—'} · {shownReview.source_id?'มีการนำข้อมูลจาก Blacklist':'ข้อมูลที่เจ้าหน้าที่บันทึก'}</small></section>
