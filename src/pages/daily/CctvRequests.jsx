@@ -1,3 +1,5 @@
+// CCTV_REQUESTS_FILTER_CLASSIFICATION_V1
+// CCTV_CASE_LAYOUT_LINE_FLAGS_V1
 // CCTV_REQUESTS_CASE_DELETE_V3
 // CCTV_REQUESTS_PDF_WARNING_V1
 // CCTV_LPR_SAVE_COPY_IMAGE_V1
@@ -53,6 +55,24 @@ const todayTH = () => new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Bang
 const nowTH = () => new Date().toLocaleTimeString('en-GB',{timeZone:'Asia/Bangkok',hour:'2-digit',minute:'2-digit',hour12:false})
 const shiftNow = () => { const h = Number(nowTH().slice(0,2)); return h < 8 ? 'night' : h < 16 ? 'morning' : 'afternoon' }
 const monthAfter = month => { const [y,m] = month.split('-').map(Number); return `${y + (m === 12 ? 1 : 0)}-${String(m === 12 ? 1 : m+1).padStart(2,'0')}-01` }
+const CASE_FLAGS = [
+  {key:'is_special',revision:'special_revision',kind:'special',label:'คดีพิเศษ',description:'คดีใหญ่ เช่น ระเบิด ยิง หรือเคสที่ใช้ระบบของโครงการสืบสวน ขยายผล หรือจับกุมได้ สามารถนำเสนอเป็นผลงานของโครงการ'},
+  {key:'is_important',revision:'priority_revision',kind:'important',label:'คดีสำคัญ',description:'คดีที่มีความรุนแรงหรือมีความสำคัญ เช่น ระเบิด ยิง คดีเกี่ยวกับอาวุธปืน ค้ามนุษย์ แรงงานต่างด้าว จับยาเสพติดล็อตใหญ่ รวมถึงเคส LPR และ Face ID'},
+  {key:'is_monthly_pick',revision:'monthly_pick_revision',kind:'monthly',label:'คดีน่าสนใจประจำเดือน',description:'คดีรุนแรงหรือโดดเด่นประจำเดือนที่เจ้าหน้าที่เลือกเอง ศูนย์ละ 1 เคสต่อเดือน อิงวันที่เขียนคำร้อง'},
+]
+const CASE_FLAG_COLUMNS='id,center_id,record_date,status,is_important,priority_revision,is_special,special_revision,is_monthly_pick,monthly_pick_revision,monthly_pick_case_id'
+const defaultCaseFilters = center => {const day=todayTH();return {center,mode:'month',day,month:day.slice(0,7),year:String(Number(day.slice(0,4))+543),from:day.slice(0,7)+'-01',to:day,search:'',source:'all',event:'all',national:'all',status:'all',is_important:'all',is_special:'all',is_monthly_pick:'all',linkId:null}}
+const caseDateBounds = f => {
+  if(f.linkId)return {linkId:f.linkId}
+  const validDay = s => /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s) && Number(s.slice(0,4))>=1900 && Number(s.slice(0,4))<=9998 && !Number.isNaN(Date.parse(s)) && new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s
+  if(f.mode==='day' && validDay(f.day))return {start:f.day,end:f.day}
+  if(f.mode==='month' && /^\d{4}-(0[1-9]|1[0-2])$/.test(f.month) && Number(f.month.slice(0,4))>=1900 && Number(f.month.slice(0,4))<=9998)return {start:f.month+'-01',end:monthAfter(f.month),exclusive:true}
+  if(f.mode==='year' && /^\d{4}$/.test(f.year)){const y=Number(f.year)-543;if(y>=1900&&y<=9456)return {start:`${y}-01-01`,end:`${y+1}-01-01`,exclusive:true}}
+  if(f.mode==='range' && validDay(f.from) && validDay(f.to) && f.from<=f.to)return {start:f.from,end:f.to}
+  return null
+}
+const casePeriodLabel = f => f.linkId?'เฉพาะใบคำร้องจาก LINE':f.mode==='day'?f.day:f.mode==='month'?f.month:f.mode==='year'?`พ.ศ. ${f.year}`:`${f.from} ถึง ${f.to}`
+const caseArchivePeriod = f => f.linkId?'LINE':f.mode==='day'?f.day:f.mode==='month'?f.month:f.mode==='year'?f.year:`${f.from}_${f.to}`
 const readableSize = n => n < 1048576 ? `${(n/1024).toFixed(0)} KB` : `${(n/1048576).toFixed(1)} MB`
 const caseLabel = c => {
   if (c?.case_reference) return c.case_reference
@@ -250,8 +270,15 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
   const canBrowse = canEdit || central
   const canDeleteAny = profile?.active!==false && (role==='admin'||(['center','operator'].includes(role)&&[1,2,4,7,8,9].includes(Number(profile?.center_id))))
   const canChooseCenter = manager || central
-  const [center,setCenter] = useState(central ? 0 : manager ? 1 : Number(profile?.center_id))
-  const [month,setMonth] = useState(todayTH().slice(0,7))
+  const [filters,setFilters] = useState(()=>defaultCaseFilters(central ? 0 : manager ? 1 : Number(profile?.center_id)))
+  const [applied,setApplied] = useState(()=>defaultCaseFilters(central ? 0 : manager ? 1 : Number(profile?.center_id)))
+  const center=applied.center
+  const [flagState,setFlagState]=useState(null)
+  const [flagReadError,setFlagReadError]=useState('')
+  const [flagRefresh,setFlagRefresh]=useState(0)
+  const [flagHelp,setFlagHelp]=useState(null)
+  const [monthlyListError,setMonthlyListError]=useState('')
+  const setFilter=(key,value)=>setFilters(old=>({...old,[key]:value,linkId:null}))
   const [cases,setCases] = useState([])
   const [cleanupPending,setCleanupPending] = useState([])
   const [cleanupReadError,setCleanupReadError] = useState('')
@@ -300,16 +327,20 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
   const [isDragging, setIsDragging] = useState(false)
   const [message,setMessage] = useState('')
   const [error,setError] = useState('')
-  const [search,setSearch] = useState('')
-  const [zipStatus,setZipStatus] = useState('all')
-  const [zipFrom,setZipFrom] = useState('')
-  const [zipTo,setZipTo] = useState('')
+  const filtersPending = JSON.stringify(filters)!==JSON.stringify(applied)
+  const filterBounds=caseDateBounds(filters)
+  const applyFilters=()=>{
+    if(busy||listLoading||!filterBounds)return
+    setLoadedScope(null);setListLoading(true);setMessage('');setError('')
+    setApplied({...filters,search:filters.search.trim()})
+    setFilters(old=>({...old,search:old.search.trim()}))
+  }
   const [listLoading,setListLoading] = useState(true)
   const [loadedScope,setLoadedScope] = useState(null)
   const listSeq = useRef(0)
   const caseSeq = useRef(0)
   const cameraSeq = useRef(0)
-  const listScope = `${center}|${month}|${profile?.id || ''}|${role || ''}|${profile?.center_id || ''}`
+  const listScope = JSON.stringify([applied,profile?.id||'',role||'',profile?.center_id||'',profile?.active])
   const scopeRef = useRef(listScope)
   scopeRef.current = listScope
   const listReady = loadedScope === listScope && !listLoading
@@ -317,6 +348,24 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
   const [previewUrl,setPreviewUrl] = useState('')
   const lprReportRef = useRef(null)
   const saved = Boolean(active?.id)
+  const flagKey=JSON.stringify([active?.id,active?.record_date,active?.updated_at,active?.status,profile?.id,role,profile?.center_id,profile?.active])
+  const flagRecord=flagState?.key===flagKey?flagState.row:null
+  const canSetFlags=profile?.active===true && saved && ['draft','submitted'].includes(active?.status) && (manager||central|| (canEdit && Number(active?.center_id)===Number(profile?.center_id)))
+  useEffect(()=>{
+    let live=true
+    setFlagState(null);setFlagReadError('');setFlagHelp(null)
+    if(!active?.id)return
+    const read=async()=>{
+      try{
+        const {data,error}=await supabase.from('cr_cases_with_priority').select(CASE_FLAG_COLUMNS).eq('id',active.id).single()
+        if(error)throw error
+        if(!data||data.id!==active.id)throw new Error('ไม่พบสถานะใบคำร้อง')
+        if(live)setFlagState({key:flagKey,row:data})
+      }catch(e){if(live)setFlagReadError(errMessage(e))}
+    }
+    void read()
+    return ()=>{live=false}
+  },[flagKey,flagRefresh])
   const readOnly = (Boolean(active) && active.status !== 'draft' && !(editingSubmitted && active.status==='submitted')) || !canEdit
   const isRevision = Boolean(editingSubmitted && active?.status==='submitted' && canEdit)
   const sectionReadOnly = section => readOnly || (isRevision && editingSubmitted!==section)
@@ -425,18 +474,29 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
   const reload = useCallback(async () => {
     const seq = ++listSeq.current
     const current = () => seq === listSeq.current && scopeRef.current === listScope
-    if (!canBrowse || !month || !current()) return
+    const bounds=caseDateBounds(applied)
+    if (!canBrowse || !bounds || !current()) return
     setListLoading(true); setLoadedScope(null); setError('')
-    setCases([]); setOfficers([]); setOperatorMembers([]);setMonthlyRows({})
+    setCases([]); setOfficers([]); setOperatorMembers([]);setMonthlyRows({});setMonthlyListError('')
     setCleanupPending([]);setCleanupReadError('')
     setPdfCheck({ids:null,error:''})
     try {
       const [caseRows,officerRows,memberRows] = await Promise.all([
-        readAllPages(() => (canChooseCenter && center === 0
-          ? supabase.from('cctv_request_cases').select('*').in('center_id',[1,2,4,7,8,9])
-          : supabase.from('cctv_request_cases').select('*').eq('center_id',center))
-          .gte('report_date',`${month}-01`).lt('report_date',monthAfter(month))
-          .order('created_at',{ascending:false}).order('id',{ascending:false}), current),
+        readAllPages(() => {
+          let q=supabase.from('cr_cases_with_priority').select('*')
+          q=canChooseCenter&&center===0?q.in('center_id',[1,2,4,7,8,9]):q.eq('center_id',center)
+          if(bounds.linkId)q=q.eq('id',bounds.linkId)
+          else{
+            q=q.gte('record_date',bounds.start)
+            q=bounds.exclusive?q.lt('record_date',bounds.end):q.lte('record_date',bounds.end)
+          }
+          if(applied.source!=='all')q=q.eq('alarm_source',applied.source)
+          if(applied.event!=='all')q=q.eq('event_type_code',Number(applied.event))
+          if(applied.national!=='all')q=q.eq('national_cctv_unit',applied.national)
+          if(applied.status!=='all')q=q.eq('status',applied.status)
+          for(const f of CASE_FLAGS)if(applied[f.key]!=='all')q=q.eq(f.key,applied[f.key]==='yes')
+          return q.order('created_at',{ascending:false}).order('id',{ascending:false})
+        },current),
         readAllPages(() => {
           let q = supabase.from('cctv_request_officers').select('*')
           q = canChooseCenter && center === 0 ? q.in('center_id',[1,2,4,7,8,9]) : q.eq('center_id',center)
@@ -478,21 +538,23 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
         }catch(e){if(!current())return;setCleanupReadError(errMessage(e))}
       }
       try{
-        const rows=await readAllPages(()=>{
-          let q=supabase.from('cr_monthly_file_status').select('*').gte('report_date',`${month}-01`).lt('report_date',monthAfter(month))
-          q=canChooseCenter&&center===0?q.in('center_id',[1,2,4,7,8,9]):q.eq('center_id',center)
-          return q.order('case_id')
-        },current)
+        const rows=[]
+        const ids=(caseRows||[]).map(c=>c.id)
+        for(let i=0;i<ids.length;i+=100){
+          const page=await readAllPages(()=>supabase.from('cr_monthly_file_status').select('*').in('case_id',ids.slice(i,i+100)).order('case_id'),current)
+          if(!current()||page===null)return
+          rows.push(...page)
+        }
         if(!current())return
-        setMonthlyRows(Object.fromEntries((rows||[]).map(r=>[r.case_id,r])))
-      }catch(e){if(!current())return;console.warn('Monthly file status read:',e)}
+        setMonthlyRows(Object.fromEntries(rows.map(r=>[r.case_id,r])))
+      }catch(e){if(!current())return;setMonthlyListError(errMessage(e));console.warn('Monthly file status read:',e)}
       setCases(caseRows || [])
       setOfficers(officerRows || [])
       setOperatorMembers(memberRows || [])
       setLoadedScope(listScope)
     } catch(e) { if(current()) setError(errMessage(e)) }
     finally { if(current()) setListLoading(false) }
-  },[canBrowse,canChooseCenter,central,center,month,listScope])
+  },[canBrowse,canChooseCenter,central,canDeleteAny,center,applied,listScope])
   useEffect(()=>{ reload(); return ()=>{ ++listSeq.current } },[reload])
   useEffect(()=>()=>{ ++caseSeq.current },[])
   useEffect(()=>{ if(!active) setForm(blankForm(center)) },[center,active])
@@ -626,14 +688,15 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
       try{
         if(!caseLink.caseId)throw new Error('ลิงก์ใบคำร้องจาก LINE ไม่ถูกต้อง')
         if(!canBrowse||profile?.active!==true)throw new Error('บัญชีนี้ไม่มีสิทธิ์เปิดใบคำร้องจาก LINE')
-        const {data:c,error:e}=await supabase.from('cctv_request_cases').select('id,center_id,report_date,status').eq('id',caseLink.caseId).maybeSingle()
+        const {data:c,error:e}=await supabase.from('cctv_request_cases').select('id,center_id,record_date,status').eq('id',caseLink.caseId).maybeSingle()
         if(!live)return
         if(e){console.warn('CCTV deep link lookup',e);throw new Error('ไม่สามารถตรวจสอบใบคำร้องจาก LINE ได้ กรุณาตรวจสอบสิทธิ์หรือการเชื่อมต่อ')}
         if(!c||!Object.hasOwn(CENTER_NAMES,Number(c.center_id))||!['draft','submitted'].includes(c.status)||(!canChooseCenter&&Number(c.center_id)!==Number(profile?.center_id)))throw new Error('ไม่พบใบคำร้อง หรือบัญชีนี้ไม่มีสิทธิ์เข้าถึงเคสที่ได้รับจาก LINE')
-        const targetMonth=String(c.report_date||'').slice(0,7)
-        if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(targetMonth))throw new Error('วันที่รายงานของเคสไม่ถูกต้อง กรุณาแจ้งผู้ดูแลระบบ')
-        setCenter(Number(c.center_id));setMonth(targetMonth)
-        setLinkTarget({id:c.id,centerId:Number(c.center_id),month:targetMonth,imageId:caseLink.imageId})
+        const targetMonth=String(c.record_date||'').slice(0,7)
+        const next={...defaultCaseFilters(Number(c.center_id)),month:targetMonth}
+        if(!caseDateBounds(next)){next.month=todayTH().slice(0,7);next.linkId=c.id}
+        setLoadedScope(null);setListLoading(true);setFilters(next);setApplied(next)
+        setLinkTarget({id:c.id,filters:next,imageId:caseLink.imageId})
       }catch(e){if(live){setLinkError(e.message||'เปิดใบคำร้องจาก LINE ไม่สำเร็จ');onCaseLinkConsumed?.()}}
       finally{if(live)setLinkLoading(false)}
     }
@@ -641,13 +704,18 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
     return ()=>{live=false}
   },[caseLink,canBrowse,canChooseCenter,profile?.active,profile?.center_id,onCaseLinkConsumed])
   useEffect(()=>{
-    if(!linkTarget||!listReady||busy||active||Number(center)!==linkTarget.centerId||month!==linkTarget.month)return
+    if(!linkTarget||!listReady||busy||active||applied!==linkTarget.filters)return
     const c=cases.find(row=>row.id===linkTarget.id)
     setLinkTarget(null)
     onCaseLinkConsumed?.()
     if(!c){setLinkError('ไม่พบใบคำร้องในรายการที่มีสิทธิ์เข้าถึง กรุณาตรวจสอบว่าเคสยังอยู่ในระบบ');return}
     void openCase(c,false,linkTarget.imageId)
-  },[linkTarget,listReady,busy,active,center,month,cases,onCaseLinkConsumed])
+  },[linkTarget,listReady,busy,active,applied,cases,onCaseLinkConsumed])
+  useEffect(()=>{
+    if(linkTarget&&applied===linkTarget.filters&&!listLoading&&!listReady&&error){
+      setLinkTarget(null);setLinkError('โหลดรายการใบคำร้องจาก LINE ไม่สำเร็จ กรุณากดโหลดเคสอีกครั้ง');onCaseLinkConsumed?.()
+    }
+  },[linkTarget,applied,listLoading,listReady,error,onCaseLinkConsumed])
   // CCTV_REQUESTS_CASE_DELETE_V3: delete DB first, then clean exact authorized paths.
   const cleanupDeletedCase = async caseId => {
     const {data:paths,error:listError}=await supabase.rpc('cr_deleted_case_pending',{p_case_id:caseId})
@@ -1213,6 +1281,46 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
     }catch(e){setError(errMessage(e))}
     finally{setBusy('')}
   }
+  const changeCaseFlag=async flag=>{
+    if(busy||isRevision||!canSetFlags||!flagRecord)return
+    const c=active
+    const shown=flagRecord
+    if(flag.kind==='monthly'&&(!c.record_date||form.record_date!==c.record_date))return
+    setBusy('classification');setError('');setMessage('')
+    let refresh=false, failure=''
+    try{
+      const {data:fresh,error:readError}=await supabase.from('cr_cases_with_priority').select(CASE_FLAG_COLUMNS).eq('id',c.id).single()
+      if(readError)throw readError
+      if(!fresh||fresh.id!==c.id||fresh.center_id!==shown.center_id||fresh.record_date!==shown.record_date||fresh.status!==shown.status||fresh[flag.revision]!==shown[flag.revision]||fresh[flag.key]!==shown[flag.key]||(flag.kind==='monthly'&&fresh.monthly_pick_case_id!==shown.monthly_pick_case_id)){
+        throw new Error('ข้อมูลคดีถูกเปลี่ยนโดยผู้ใช้อื่น กรุณาตรวจสอบสถานะล่าสุดแล้วลองใหม่')
+      }
+      const enabled=!fresh[flag.key]
+      let confirmed=false
+      if(!enabled){
+        if(!window.confirm(`ยืนยันยกเลิกสถานะ ${flag.label} ของใบคำร้อง ${caseLabel(c)} ?\nข้อมูลใบคำร้องและหลักฐานจะไม่ถูกลบ`))return
+        confirmed=true
+      }else if(flag.kind==='monthly'&&fresh.monthly_pick_case_id&&fresh.monthly_pick_case_id!==c.id){
+        const {data:previous,error:previousError}=await supabase.from('cctv_request_cases').select('id,case_reference,case_number,center_id,record_date').eq('id',fresh.monthly_pick_case_id).single()
+        if(previousError)throw previousError
+        if(!previous||previous.id!==fresh.monthly_pick_case_id)throw new Error('ตรวจสอบคดีประจำเดือนเดิมไม่สำเร็จ')
+        if(!window.confirm(`เดือน ${String(fresh.record_date).slice(0,7)} · ${CENTER_NAMES[fresh.center_id]||fresh.center_id} มีคดีน่าสนใจประจำเดือนแล้ว\nใบคำร้องเดิม: ${caseLabel(previous)}\nใบคำร้องใหม่: ${caseLabel(c)}\nยืนยันเปลี่ยนเป็นใบคำร้องใหม่หรือไม่?`))return
+        confirmed=true
+      }
+      let rpc,args
+      if(flag.kind==='important'){rpc='cr_set_case_important';args={p_case_id:c.id,p_is_important:enabled,p_expected_revision:fresh.priority_revision,p_confirm_off:confirmed}}
+      else if(flag.kind==='special'){rpc='cr_set_case_special';args={p_case_id:c.id,p_is_special:enabled,p_expected_revision:fresh.special_revision,p_confirm_off:confirmed}}
+      else{rpc='cr_set_case_monthly_pick';args={p_case_id:c.id,p_enabled:enabled,p_expected_revision:fresh.monthly_pick_revision,p_expected_case_id:fresh.monthly_pick_case_id||null,p_confirm_change:confirmed}}
+      const {data,error:rpcError}=await supabase.rpc(rpc,args)
+      if(rpcError)throw rpcError
+      if(!data||data.case_id!==c.id||data[flag.key]!==enabled)throw new Error('ยังยืนยันผลการบันทึกไม่ได้ กรุณาตรวจสอบสถานะล่าสุด')
+      refresh=true
+      setMessage(`${enabled?'เปิด':'ยกเลิก'}สถานะ ${flag.label} สำเร็จ`)
+    }catch(e){refresh=true;failure=errMessage(e)}
+    finally{
+      if(refresh){setFlagState(null);setFlagRefresh(n=>n+1);await reload();if(failure)setError(failure)}
+      setBusy('')
+    }
+  }
   const downloadZip = async items => {
     if(!items.length){setError('ไม่มีเคสสำหรับดาวน์โหลด');return}
     setBusy('zip');setError('')
@@ -1229,7 +1337,7 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
         if(loadError)throw loadError
         total+=(files||[]).reduce((sum,f)=>sum+Number(f.file_size_bytes),0)
         // Keep large monthly exports out of the browser heap (server-side streaming is a later phase).
-        if(total>500*1024*1024)throw new Error('เดือนนี้มีหลักฐานเกิน 500 MB กรุณาแบ่งช่วงส่งออกหรือใช้บริการ ZIP แบบสตรีมบนเซิร์ฟเวอร์')
+        if(total>500*1024*1024)throw new Error('รายการที่เลือกมีหลักฐานเกิน 500 MB กรุณาแบ่งช่วงส่งออกหรือใช้บริการ ZIP แบบสตรีมบนเซิร์ฟเวอร์')
         const folder=zip.folder(`${canChooseCenter ? `${safeName(CENTER_NAMES[c.center_id]||c.center_id)}_` : ''}${safeName(caseLabel(c))}_${c.id}`)
         folder.file('case.json',JSON.stringify(c,null,2))
         for(const f of files||[]){
@@ -1239,7 +1347,7 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
         }
       }
       const archive=await zip.generateAsync({type:'blob',compression:'STORE'})
-      saveBlob(archive,items.length===1?`${caseLabel(items[0])}.zip`:`CCTV_REQUESTS_${month}.zip`)
+      saveBlob(archive,items.length===1?`${caseLabel(items[0])}.zip`:`CCTV_REQUESTS_${caseArchivePeriod(applied)}.zip`)
       setMessage('จัดเตรียม ZIP สำเร็จ')
     }catch(e){setError(errMessage(e))}
     finally{setBusy('')}
@@ -1263,14 +1371,9 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
     }catch(e){setError(errMessage(e))}finally{setBusy('')}
   }
   const visibleCases=useMemo(()=>cases.filter(c=>
-    [caseLabel(c),c.camera_ip,c.operator_name,c.event_description].some(v=>
-      String(v||'').toLowerCase().includes(search.toLowerCase()))
-  ).sort((a,b)=>compareCaseReferences(a,b,canChooseCenter&&center===0)),[cases,search,canChooseCenter,center])
-  const zipRangeValid = !zipFrom || !zipTo || zipFrom <= zipTo
-  const zipCases = useMemo(()=>cases.filter(c=>
-    (zipStatus==='all' || c.status===zipStatus) &&
-    (!zipFrom || c.report_date>=zipFrom) && (!zipTo || c.report_date<=zipTo)
-  ),[cases,zipStatus,zipFrom,zipTo])
+    [caseLabel(c),c.camera_ip,c.camera_name,c.operator_name,c.event_description].some(v=>
+      String(v||'').toLowerCase().includes(applied.search.toLowerCase()))
+  ).sort((a,b)=>compareCaseReferences(a,b,canChooseCenter&&center===0)),[cases,applied.search,canChooseCenter,center])
   const fileBytes=revisionFiles.reduce((n,f)=>n+Number(f.file_size_bytes),0)
   const evidenceImages = caseFiles.filter(f => f.file_type === 'image' || f.file_type === 'lpr_report')
   const evidenceIndex = evidenceImages.findIndex(f => f.id === evidenceViewerId)
@@ -1346,7 +1449,7 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
         {!active && canEdit && (
           <button
             className="cr-btn cr-primary"
-            disabled={Boolean(busy)||!listReady||center===0}
+            disabled={Boolean(busy)||!listReady||filtersPending||center===0}
             title={center===0 ? "เลือกศูนย์ก่อนสร้างเคสใหม่" : undefined}
             onClick={newCase}
           >
@@ -1361,42 +1464,55 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
     {linkError&&<div className="cr-error" role="alert">{linkError} <button type="button" className="cr-btn" onClick={()=>setLinkError('')}>ปิด</button></div>}
     {error && <div className="cr-error" role="alert">{error}</div>}
     {message && <div className="cr-note">{message}</div>}
-    {central && <div className="cr-panel cr-muted">ศปก.ตร.สน. · ดูข้อมูลและหลักฐานได้ทุกศูนย์ (อ่านอย่างเดียว)</div>}
+    {central && <div className="cr-panel cr-muted">ศปก.ตร.สน. · ดูข้อมูลและหลักฐานได้ทุกศูนย์ และเปลี่ยนได้เฉพาะสถานะการจัดประเภทคดี</div>}
 
     {!active ? <>
-      <div className="cr-panel cr-filters">
-        {canChooseCenter && <Field label="ศูนย์"><select value={center} disabled={Boolean(busy)} onChange={e=>setCenter(Number(e.target.value))}><option value={0}>ทุกศูนย์</option>{Object.entries(CENTER_NAMES).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></Field>}
-        <Field label="เดือน"><input type="month" disabled={Boolean(busy)} value={month} onChange={e=>{if(e.target.value){setMonth(e.target.value);setZipFrom('');setZipTo('')}}}/></Field>
-        <Field label="ค้นหา"><div className="cr-input-icon"><Search size={16}/><input placeholder="เลขเคส / IP / Operator" value={search} onChange={e=>setSearch(e.target.value)}/></div></Field>
-        <button className="cr-btn" disabled={Boolean(busy)||listLoading} onClick={reload}><RefreshCw size={15}/> รีเฟรช</button>
-      </div>
-      <div className="cr-panel cr-filters">
-        <Field label="สถานะสำหรับ ZIP"><select value={zipStatus} disabled={Boolean(busy)} onChange={e=>setZipStatus(e.target.value)}><option value="all">ทั้งหมด</option><option value="submitted">ส่งแล้ว</option><option value="draft">แบบร่าง</option></select></Field>
-        <Field label="ZIP ตั้งแต่วันที่"><input type="date" value={zipFrom} min={`${month}-01`} max={zipTo||undefined} disabled={Boolean(busy)} onChange={e=>setZipFrom(e.target.value)}/></Field>
-        <Field label="ZIP ถึงวันที่"><input type="date" value={zipTo} min={zipFrom||`${month}-01`} disabled={Boolean(busy)} onChange={e=>setZipTo(e.target.value)}/></Field>
-        <button className="cr-btn" disabled={!listReady||!zipRangeValid||!zipCases.length||Boolean(busy)} onClick={()=>downloadZip(zipCases)}><FileArchive size={15}/> ZIP ({listReady?zipCases.length:0} เคส)</button>
-      </div>
+      <fieldset className="cr-case-filter-wrap" disabled={Boolean(busy)||listLoading||linkLoading||Boolean(linkTarget)}>
+        <div className="cr-panel cr-filters cr-case-filters">
+          {canChooseCenter&&<Field label="ศูนย์"><select value={filters.center} onChange={e=>setFilter('center',Number(e.target.value))}><option value={0}>ทุกศูนย์</option>{Object.entries(CENTER_NAMES).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></Field>}
+          <Field label="รูปแบบวันที่เขียนคำร้อง"><select value={filters.mode} onChange={e=>setFilter('mode',e.target.value)}><option value="day">รายวัน</option><option value="month">รายเดือน</option><option value="year">รายปี</option><option value="range">กำหนดช่วงเอง</option></select></Field>
+          {filters.mode==='day'&&<Field label="วันที่เขียนคำร้อง"><input type="date" value={filters.day} onChange={e=>setFilter('day',e.target.value)}/></Field>}
+          {filters.mode==='month'&&<Field label="เดือนที่เขียนคำร้อง"><input type="month" value={filters.month} onChange={e=>setFilter('month',e.target.value)}/></Field>}
+          {filters.mode==='year'&&<Field label="ปีที่เขียนคำร้อง (พ.ศ.)"><input type="number" min="2443" max="9999" step="1" value={filters.year} onChange={e=>setFilter('year',e.target.value)}/></Field>}
+          {filters.mode==='range'&&<><Field label="ตั้งแต่วันที่เขียนคำร้อง"><input type="date" value={filters.from} max={filters.to||undefined} onChange={e=>setFilter('from',e.target.value)}/></Field><Field label="ถึงวันที่เขียนคำร้อง"><input type="date" value={filters.to} min={filters.from||undefined} onChange={e=>setFilter('to',e.target.value)}/></Field></>}
+          <Field label="ค้นหา"><div className="cr-input-icon"><Search size={16}/><input placeholder="เลขใบคำร้อง / IP / Operator" value={filters.search} onChange={e=>setFilter('search',e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();applyFilters()}}}/></div></Field>
+          <Field label="ที่มาเคส"><select value={filters.source} onChange={e=>setFilter('source',e.target.value)}><option value="all">ทั้งหมด</option><option value="ใบคำร้อง">ใบคำร้อง</option><option value="LPR">LPR</option></select></Field>
+          <Field label="ประเภทเหตุ"><select value={filters.event} onChange={e=>setFilter('event',e.target.value)}><option value="all">ทั้งหมด</option>{EVENT_TYPES.map(t=><option key={t.value} value={t.value}>{t.label}</option>)}</select></Field>
+          <Field label="CCTV แห่งชาติ"><select value={filters.national} onChange={e=>setFilter('national',e.target.value)}><option value="all">ทั้งหมด</option>{['ป้องกันปราบปราม','สืบสวนสอบสวน','จราจร'].map(n=><option key={n}>{n}</option>)}</select></Field>
+          <Field label="สถานะเคส"><select value={filters.status} onChange={e=>setFilter('status',e.target.value)}><option value="all">ทั้งหมด</option><option value="submitted">ส่งแล้ว</option><option value="draft">แบบร่าง</option></select></Field>
+          {CASE_FLAGS.map(f=><Field key={f.key} label={f.label}><select title={f.description} value={filters[f.key]} onChange={e=>setFilter(f.key,e.target.value)}><option value="all">ทั้งหมด</option><option value="yes">เฉพาะที่เปิดสถานะ</option><option value="no">เฉพาะที่ปิดสถานะ</option></select></Field>)}
+        </div>
+        <div className="cr-panel cr-actions cr-case-load-actions">
+          <span className="cr-muted" role="status">{filtersPending?'เปลี่ยนตัวกรองแล้ว กรุณากดโหลดเคส':`ช่วงที่โหลด: ${casePeriodLabel(applied)}`}{!filterBounds?' · กรุณาระบุช่วงวันที่ให้ถูกต้อง':''}</span>
+          <button type="button" className="cr-btn" onClick={()=>setFilters(defaultCaseFilters(filters.center))}>ล้างตัวกรอง</button>
+          <button type="button" className="cr-btn cr-primary" disabled={!filterBounds} onClick={applyFilters}><RefreshCw size={15}/> โหลดเคส</button>
+          <button type="button" className="cr-btn" disabled={!listReady||filtersPending||!visibleCases.length} onClick={()=>downloadZip(visibleCases)}><FileArchive size={15}/> ZIP ({listReady?visibleCases.length:0} เคส)</button>
+        </div>
+      </fieldset>
       {manager && center===0 && <p className="cr-muted">กำลังดูทุกศูนย์ · หากต้องการสร้างเคสใหม่ กรุณาเลือกศูนย์ก่อน</p>}
       {!listReady && <div className="cr-panel cr-muted">{listLoading||loadedScope!==listScope&&!error?'กำลังโหลดข้อมูล...':'ยังโหลดข้อมูลไม่สำเร็จ กรุณารีเฟรช'}</div>}
       {listReady && <>
-      <div className="cr-metrics">
-        <div><span>เคสทั้งหมด</span><strong>{cases.length}</strong></div>
-        <div><span>ส่งแล้ว</span><strong>{cases.filter(c=>c.status==='submitted').length}</strong></div>
-        <div><span>แบบร่าง</span><strong>{cases.filter(c=>c.status==='draft').length}</strong></div>
-        <div><span>เคส LPR</span><strong>{cases.filter(c=>c.alarm_source==='LPR').length}</strong></div>
+      <div className="cr-metrics cr-case-metrics">
+        <div><span>เคสทั้งหมด</span><strong>{visibleCases.length}</strong></div>
+        <div><span>ส่งแล้ว</span><strong>{visibleCases.filter(c=>c.status==='submitted').length}</strong></div>
+        <div><span>แบบร่าง</span><strong>{visibleCases.filter(c=>c.status==='draft').length}</strong></div>
+        <div><span>เคส LPR</span><strong>{visibleCases.filter(c=>c.alarm_source==='LPR').length}</strong></div>
+        {CASE_FLAGS.map(f=><div key={f.key} className={`cr-flag-${f.kind}`}><span>{f.label}</span><strong>{visibleCases.filter(c=>c[f.key]===true).length}</strong></div>)}
       </div>
+      {monthlyListError&&<p className="cr-muted" role="status">ตรวจสอบสถานะไฟล์รายงานประจำเดือนไม่สำเร็จ: {monthlyListError}</p>}
        {pdfCheck.error&&<p className="cr-muted" role="status">ตรวจสอบไฟล์ PDF ไม่สำเร็จ: {pdfCheck.error}</p>}
        {canDeleteAny&&cleanupReadError&&<p className="cr-muted" role="status">ตรวจสอบไฟล์ค้างไม่สำเร็จ: {cleanupReadError}</p>}
        {canDeleteAny&&cleanupPending.length>0&&<div className="cr-panel cr-actions"><span className="cr-muted">มีไฟล์ค้างจากใบคำร้องที่ลบแล้ว {cleanupPending.length} รายการ</span><button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={retryDeletedCleanup}><RefreshCw size={15}/> ล้างไฟล์ค้าง</button></div>}
-      <div className="cr-panel cr-table-wrap"><table className="cr-table"><thead><tr><th>เลขเคส</th><th>วันที่ข้อมูล</th><th>กล้อง / IP</th><th>ที่มา</th><th>สถานะ</th><th></th></tr></thead><tbody>
-        {visibleCases.map(c=><tr key={c.id}><td><b>{caseLabel(c)}</b>{canChooseCenter&&<><br/><small>{CENTER_NAMES[c.center_id]||c.center_id}</small></>}</td><td>{c.report_date}<br/><small>{SHIFTS[c.shift]}</small></td>
-          <td>{c.camera_name||'-'}<br/><small>{c.camera_ip||'-'}</small></td><td>{c.alarm_source||'-'}</td>
+      <div className="cr-panel cr-table-wrap"><table className="cr-table"><thead><tr><th>ใบคำร้อง</th><th>วันที่เขียนคำร้อง</th><th>รายละเอียดเหตุการณ์ / กล้อง</th><th>ที่มา</th><th>สถานะ</th><th></th></tr></thead><tbody>
+        {visibleCases.map(c=><tr key={c.id}><td><b>{caseLabel(c)}</b>{canChooseCenter&&<><br/><small>{CENTER_NAMES[c.center_id]||c.center_id}</small></>}</td><td>{c.record_date||'-'}<br/><small>{String(c.record_time||'').slice(0,5)}</small></td>
+          <td className="cr-case-event-cell"><div className="cr-case-event-summary" title={c.event_description||'ไม่ระบุรายละเอียดเหตุการณ์'}>{c.event_description||'ไม่ระบุรายละเอียดเหตุการณ์'}</div><small className="cr-case-event-camera" title={`${c.camera_ip||'-'} · ${c.camera_name||'-'}`}>{c.camera_ip||'-'} · {c.camera_name||'-'}</small></td><td>{c.alarm_source||'-'}</td>
           <td><span className={`cr-status cr-${c.status}`}>{c.status==='submitted'?'ส่งแล้ว':c.status==='draft'?'แบบร่าง':'ยกเลิก'}</span>
-             {c.report_date>='2026-12-01'&&['draft','submitted'].includes(c.status)&&<small className={monthlyRows[c.id]?.is_complete?'cr-monthly-tag':'cr-monthly-warning'} style={{display:'block',marginTop:6}}>{monthlyRows[c.id]?.is_complete?'✓ ไฟล์รายงานประจำเดือนครบ':`⚠ ${monthlyWarning(monthlyRows[c.id])}`}</small>}
+             {!monthlyListError&&c.report_date>='2026-12-01'&&['draft','submitted'].includes(c.status)&&<small className={monthlyRows[c.id]?.is_complete?'cr-monthly-tag':'cr-monthly-warning'} style={{display:'block',marginTop:6}}>{monthlyRows[c.id]?.is_complete?'✓ ไฟล์รายงานประจำเดือนครบ':`⚠ ${monthlyWarning(monthlyRows[c.id])}`}</small>}
               {pdfCheck.ids!==null&&!pdfCheck.ids.has(c.id)&&<small style={{display:'block',marginTop:6,color:'#fbbf24',fontWeight:600}} title="ไม่พบไฟล์ PDF ในรายการหลักฐานที่บันทึกไว้">⚠ ไม่พบ PDF</small>}
            </td>
           <td>
-            <div className="cr-case-row-actions">
+            <div className="cr-case-row-actions cr-case-row-with-flags">
+               {CASE_FLAGS.some(f=>c[f.key]===true)&&<div className="cr-case-flag-tags">{CASE_FLAGS.filter(f=>c[f.key]===true).map(f=><span key={f.key} className={`cr-case-flag-tag cr-flag-${f.kind}`}>{f.label}</span>)}</div>}
               {['draft','submitted'].includes(c.status)&&<button type="button" className="cr-btn cr-line-button" disabled={Boolean(busy)} onClick={()=>setLineCaseId(c.id)}><Share2 size={15}/> แชร์ LINE</button>}
               <button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={()=>openCase(c)}>ดูเคส</button>
               {canDeleteAny&&(role==='admin'||Number(c.center_id)===Number(profile?.center_id))&&<button type="button" className="cr-btn cr-case-danger" disabled={Boolean(busy)} onClick={()=>removeCase(c)} title="ลบใบคำร้องและหลักฐานอย่างถาวร"><Trash2 size={15}/> ลบ</button>}
@@ -1406,7 +1522,7 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
       </tbody></table></div>
       </>}
     </> : <fieldset disabled={Boolean(busy)} style={{display:'contents'}}>
-      <div className="cr-panel cr-heading"><div><b>{saved?caseLabel(active):'สร้างเคสใหม่'}</b><span className={`cr-status cr-${active.status}`}>{active.status==='submitted'?'ส่งแล้ว':'แบบร่าง'}</span></div>
+      <div className="cr-panel cr-heading"><div><b>{saved?`ใบคำร้อง ${caseLabel(active)}`:'สร้างเคสใหม่'}</b><span className={`cr-status cr-${active.status}`}>{active.status==='submitted'?'ส่งแล้ว':'แบบร่าง'}</span></div>
 
         {!isRevision&&active.status!=='submitted'&&<div className="cr-header-case">
           <Field label="เลขเคส (รายเดือน / สะสม)" required issue={fieldIssues.case_reference}>
@@ -1423,7 +1539,22 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
           </Field>
         </div>}
 
-        <div className="cr-actions">
+        <div className="cr-actions cr-case-heading-actions">
+          {saved&&<div className="cr-case-flag-grid" aria-label="สถานะการจัดประเภทคดี">
+            {CASE_FLAGS.map(f=>{
+              const on=flagRecord?.[f.key]===true
+              const disabled=!flagRecord||!canSetFlags||Boolean(busy)||isRevision||(f.kind==='monthly'&&(!active.record_date||form.record_date!==active.record_date))
+              return <div key={f.key} className={`cr-case-flag-box cr-flag-${f.kind}${on?' cr-flag-on':''}`}>
+                <span className="cr-case-flag-label">{f.label}</span>
+                <div className={`cr-case-flag-help${flagHelp===f.key?' cr-help-open':''}`}>
+                  <button type="button" className="cr-case-flag-help-btn" aria-label={`ความหมาย ${f.label}`} aria-expanded={flagHelp===f.key} aria-describedby={`cr-help-${f.key}`} onClick={()=>setFlagHelp(old=>old===f.key?null:f.key)} onBlur={()=>setFlagHelp(null)}>!</button>
+                  <span id={`cr-help-${f.key}`} className="cr-case-flag-tooltip" role="tooltip">{f.description}</span>
+                </div>
+                <button type="button" className="cr-case-flag-switch" role="switch" aria-checked={on} aria-label={f.label} title={!flagRecord?'กำลังอ่านสถานะ':f.kind==='monthly'&&(!active.record_date||form.record_date!==active.record_date)?'กรุณาบันทึกวันที่เขียนคำร้องก่อน':isRevision?'กรุณาบันทึกหรือยกเลิกการแก้ไขก่อน':f.label} disabled={disabled} onClick={()=>changeCaseFlag(f)}><span/></button>
+              </div>
+            })}
+          </div>}
+          {saved&&!flagRecord&&<small className="cr-muted" role="status">{flagReadError?<>{flagReadError} <button type="button" className="cr-btn" onClick={()=>setFlagRefresh(n=>n+1)}>ลองใหม่</button></>:'กำลังอ่านสถานะคดี...'}</small>}
           <button type="button" className="cr-btn" disabled={!saved||Boolean(busy)||isRevision} onClick={()=>downloadZip([active])}><Download size={16}/> ZIP รายเคส</button>
           {saved&&!isRevision&&['draft','submitted'].includes(active.status)&&<button type="button" className="cr-btn cr-line-button" disabled={Boolean(busy)} title="แชร์ข้อมูลล่าสุดที่บันทึกแล้ว" onClick={()=>setLineCaseId(active.id)}><Share2 size={16}/> แชร์ LINE</button>}
           {renderSaveActions()}

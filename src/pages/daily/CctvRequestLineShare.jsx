@@ -9,6 +9,7 @@ import { buildCctvCaseLink } from '../../lib/cctvCaseLink'
 // CCTV_LINE_DEEP_LINK_V1
 // CCTV_LINE_CARD_LAYOUT_V2
 // CCTV_LINE_SIGNED_IMAGE_VIEW_V1
+// CCTV_CASE_LAYOUT_LINE_FLAGS_V1
 const SOURCE='cctv-request-assets'
 const PREVIEW='cctv-request-line-previews'
 const IMAGE_LINK_DAYS=365
@@ -20,6 +21,14 @@ const dates=v=>{
 }
 const time=v=>v?`${String(v).slice(0,5).replace(':','.')} น.`:''
 const text=(v,max=400)=>Array.from(String(v??'').trim()||'-').slice(0,max).join('')
+// Only these two classification flags are shared with LINE recipients.
+const LINE_CASE_FLAGS=[
+ {key:'is_special',label:'คดีพิเศษ',color:'#D8B4FE',background:'#4C1D78',border:'#A855F7'},
+ {key:'is_important',label:'คดีสำคัญ',color:'#FECACA',background:'#7F1D32',border:'#EF4444'},
+]
+const lineFlags=c=>LINE_CASE_FLAGS.filter(f=>c?.[f.key]===true)
+const sameLineFlags=(a,b)=>LINE_CASE_FLAGS.every(f=>a?.[f.key]===b?.[f.key])
+const validLineFlags=c=>LINE_CASE_FLAGS.every(f=>typeof c?.[f.key]==='boolean')
 const headerRows=(c,names)=>[
  ['ใบคำร้อง',text(c.case_reference||c.case_number,200)],['ศูนย์',text(names[c.center_id]||c.center_id,200)],
 ]
@@ -57,6 +66,11 @@ async function jpegPreview(blob,maxSide=1024){
 function flex(c,names,images){
   const action={type:'uri',label:'เปิดเคส',uri:buildCctvCaseLink(c.id)}
   const tx=(value,extra={})=>({type:'text',text:String(value),wrap:true,...extra})
+  const flags=lineFlags(c)
+  const brand=flags.length?{type:'box',layout:'horizontal',spacing:'xs',alignItems:'center',contents:[
+    tx('CCTV REQUESTS',{color:'#A5C9EE',size:'xxs',wrap:false,flex:0}),
+    ...flags.map(f=>({type:'box',layout:'vertical',flex:0,backgroundColor:f.background,borderColor:f.border,borderWidth:'1px',cornerRadius:'3px',paddingAll:'2px',contents:[tx(f.label,{size:'xxs',color:f.color,weight:'bold',wrap:false,align:'center'})]})),
+  ]}:tx('CCTV REQUESTS',{color:'#A5C9EE',size:'xs'})
   const body=rows(c,names).map(([k,v])=>({type:'box',layout:'horizontal',spacing:'sm',action,contents:[tx(k,{size:'xs',color:'#64748B',flex:4}),tx(k==='กล้อง'?v.replace(/\s+/g,' '):v,{size:'sm',color:'#172C45',flex:6,align:'end',...(k==='กล้อง'?{wrap:true,maxLines:2}:{})})]}))
   body.push({type:'separator',margin:'md'},tx('รายละเอียดเหตุการณ์',{size:'sm',weight:'bold',margin:'md',action}),tx(text(c.event_description,1500),{size:'sm',color:'#172C45',action}))
   if(images.length){
@@ -67,8 +81,8 @@ function flex(c,names,images){
     body.push(tx(`แตะภาพเพื่อดูภาพใหญ่ ไม่ต้องเข้าสู่ระบบ · ลิงก์ภาพมีอายุ ${IMAGE_LINK_DAYS} วัน`,{size:'xxs',color:'#64748B',margin:'md',action}))
   }
   return {type:'flex',altText:`ใบคำร้องขอดูภาพ ${text(c.case_reference||c.case_number,50)} · ${text(names[c.center_id],50)}`,contents:{type:'bubble',size:'mega',header:{type:'box',layout:'horizontal',backgroundColor:'#172C45',paddingAll:'16px',spacing:'md',action,contents:[
-    {type:'box',layout:'vertical',flex:6,spacing:'xs',contents:[tx('CCTV REQUESTS',{color:'#A5C9EE',size:'xs'}),tx('ใบคำร้องขอดูภาพ',{color:'#FFFFFF',weight:'bold',size:'sm'})]},
-    {type:'box',layout:'vertical',flex:4,spacing:'xs',contents:headerRows(c,names).map(([k,v])=>tx(`${k} ${v}`,{size:'xs',color:'#FFFFFF',align:'end',weight:'bold'}))}
+    {type:'box',layout:'vertical',flex:flags.length?7:6,spacing:'xs',contents:[brand,tx('ใบคำร้องขอดูภาพ',{color:'#FFFFFF',weight:'bold',size:'sm'})]},
+    {type:'box',layout:'vertical',flex:flags.length?3:4,spacing:'xs',contents:headerRows(c,names).map(([k,v])=>tx(`${k} ${v}`,{size:'xs',color:'#FFFFFF',align:'end',weight:'bold'}))}
   ]},body:{type:'box',layout:'vertical',spacing:'sm',contents:body},footer:{type:'box',layout:'vertical',spacing:'sm',contents:[{type:'button',style:'primary',color:'#168B55',height:'sm',action:{...action,label:'เปิดเคสในระบบ'}},tx('เข้าสู่ระบบตามสิทธิ์ของบัญชี',{size:'xxs',color:'#64748B',align:'center',action})]}}}
 }
 
@@ -81,8 +95,9 @@ export default function CctvRequestLineShare({caseId,centerNames,onClose}){
    let cancelled=false;const urls=[]
    const load=async()=>{
     try{
-     const {data:c,error:e}=await supabase.from('cctv_request_cases').select('*').eq('id',caseId).single()
+     const {data:c,error:e}=await supabase.from('cr_cases_with_priority').select('*').eq('id',caseId).single()
      if(e)throw e
+     if(!validLineFlags(c))throw new Error('อ่านสถานะคดีไม่สำเร็จ กรุณาตรวจสอบฐานข้อมูล')
      if(!['draft','submitted'].includes(c.status))throw new Error('เคสนี้ไม่สามารถแชร์ได้')
      const all=[];let offset=0
      while(!cancelled){
@@ -122,8 +137,9 @@ export default function CctvRequestLineShare({caseId,centerNames,onClose}){
     await liff.init({liffId})
     if(!liff.isLoggedIn()){liff.login({redirectUri:window.location.href});return}
     if(!liff.isApiAvailable('shareTargetPicker'))throw new Error('บัญชี LIFF ยังไม่รองรับ shareTargetPicker')
-    const {data:fresh,error:ce}=await supabase.from('cctv_request_cases').select('*').eq('id',caseId).single()
+    const {data:fresh,error:ce}=await supabase.from('cr_cases_with_priority').select('*').eq('id',caseId).single()
     if(ce)throw ce
+    if(!validLineFlags(fresh)||!sameLineFlags(fresh,record))throw new Error('สถานะคดีเปลี่ยนแล้ว กรุณาปิดและเปิดหน้าต่างแชร์ใหม่')
     if(fresh.status!==record.status||JSON.stringify(headerRows(fresh,centerNames))!==JSON.stringify(headerRows(record,centerNames))||JSON.stringify(rows(fresh,centerNames))!==JSON.stringify(rows(record,centerNames))||fresh.event_description!==record.event_description||fresh.cr_edit_revision!==record.cr_edit_revision)throw new Error('ข้อมูลเคสเปลี่ยนแล้ว กรุณาปิดและเปิดหน้าต่างแชร์ใหม่')
     buildCctvCaseLink(caseId)
     const images=[]
@@ -161,8 +177,12 @@ export default function CctvRequestLineShare({caseId,centerNames,onClose}){
         images.push({url,viewUrl,id})
       }
     }
+    // Recheck flags after image preparation, before opening LINE recipient picker.
+    const {data:latestFlags,error:flagError}=await supabase.from('cr_cases_with_priority').select('id,status,is_special,is_important').eq('id',caseId).single()
+    if(flagError)throw flagError
+    if(!validLineFlags(latestFlags)||latestFlags.status!==fresh.status||!sameLineFlags(latestFlags,fresh))throw new Error('สถานะคดีเปลี่ยนระหว่างจัดเตรียม กรุณาเปิดหน้าต่างแชร์ใหม่')
     pickerStarted=true
-    const outcome=await liff.shareTargetPicker([flex(record,centerNames,images)],{isMultiple:true})
+    const outcome=await liff.shareTargetPicker([flex(fresh,centerNames,images)],{isMultiple:true})
     if(outcome?.status==='success')setResult('แชร์ LINE สำเร็จ')
     else setResult('ปิดหน้าต่างเลือกผู้รับแล้ว (LINE ไม่ได้ยืนยันการส่ง)')
    }catch(e){
@@ -183,8 +203,8 @@ export default function CctvRequestLineShare({caseId,centerNames,onClose}){
     {!files.length&&<p className="cr-muted">ไม่มีไฟล์รูปภาพในเคสนี้</p>}
     <div className="cr-actions"><button type="button" className="cr-btn" disabled={sharing||!selected.length} onClick={()=>setSelected([])}>ล้างการเลือก</button></div>
     <h3>พรีวิวข้อความ LINE</h3>
-    <div className="cr-line-card"><header style={{display:'grid',gridTemplateColumns:'minmax(0,3fr) minmax(0,2fr)',alignItems:'start',gap:12}}>
-      <div style={{display:'flex',flexDirection:'column',gap:6,minWidth:0}}><small>CCTV REQUESTS</small><strong style={{fontSize:14}}>ใบคำร้องขอดูภาพ</strong></div>
+    <div className="cr-line-card"><header style={{display:'grid',gridTemplateColumns:lineFlags(record).length?'minmax(0,7fr) minmax(0,3fr)':'minmax(0,3fr) minmax(0,2fr)',alignItems:'start',gap:12}}>
+      <div style={{display:'flex',flexDirection:'column',gap:6,minWidth:0}}><div style={{display:'flex',alignItems:'center',flexWrap:'wrap',gap:4,minWidth:0}}><small style={{fontSize:lineFlags(record).length?10:undefined,whiteSpace:'nowrap'}}>CCTV REQUESTS</small>{lineFlags(record).map(f=><span key={f.key} style={{fontSize:10,lineHeight:1.2,fontWeight:700,color:f.color,background:f.background,border:`1px solid ${f.border}`,borderRadius:3,padding:'2px 3px',whiteSpace:'nowrap'}}>{f.label}</span>)}</div><strong style={{fontSize:14}}>ใบคำร้องขอดูภาพ</strong></div>
       <div style={{display:'flex',flexDirection:'column',gap:6,textAlign:'right',minWidth:0,fontSize:12,overflowWrap:'anywhere'}}>{headerRows(record,centerNames).map(([k,v])=><strong key={k}>{k} {v}</strong>)}</div>
     </header><div className="cr-line-card-body">
     {rows(record,centerNames).map(([k,v])=><div className="cr-line-kv" key={k}><span>{k}</span><b title={k==='กล้อง'?v:undefined} style={k==='กล้อง'?{display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical',minWidth:0,whiteSpace:'normal',overflow:'hidden',overflowWrap:'anywhere',textOverflow:'ellipsis',cursor:'help'}:undefined}>{v}</b></div>)}<hr/><b>รายละเอียดเหตุการณ์</b><p>{text(record.event_description,1500)}</p>
