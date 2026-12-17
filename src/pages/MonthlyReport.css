@@ -3275,3 +3275,15 @@
 .s10-group-admin-items::-webkit-scrollbar-button {
   display: none;
 }
+
+/* SECTION12_MONTHLY_COMPLETE_V1 — status color only */
+.monthly-section-item.s12-month-incomplete .monthly-section-number,
+.monthly-section-item.s12-month-incomplete.active .monthly-section-number {
+  color: #fda4af;
+  background: rgba(197,31,71,.22);
+  border: 1px solid rgba(244,63,94,.35);
+}
+.monthly-section-item.s12-month-unknown .monthly-section-number,
+.monthly-section-item.s12-month-unknown.active .monthly-section-number {
+  color: #cbd5e1; background: #273346; border: 1px solid #64748b;
+}

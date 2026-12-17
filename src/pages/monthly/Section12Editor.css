@@ -1859,3 +1859,31 @@
 
 .s12p-paper.s12p-analytics-paper { color: #1b3555; }
 .s12p-analytics-paper .s12p-analytics-label { white-space: normal; line-height: 1.12; }
+
+/* SECTION12_MISSING_ALERTS_V1 — screen-only UI, outside captured report sheets */
+.s12-completeness {
+  box-sizing: border-box; width: 100%; padding: 15px 17px;
+  border: 2px solid #f59e0b; border-left-width: 6px; border-radius: 11px;
+  background: #382810; color: #fff0cb; text-align: left;
+  box-shadow: 0 3px 16px rgba(245,158,11,.12);
+}
+.s12-completeness.is-complete { border-color: #34d399; background: #102e26; color: #b9f6d9; box-shadow: none; }
+.s12-completeness-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; justify-content: space-between; }
+.s12-completeness-head strong { font-size: 15px; font-weight: 900; }
+.s12-completeness-count { font-size: 12px; font-weight: 800; }
+.s12-completeness-help { font-size: 12px; margin: 7px 0 0; line-height: 1.65; }
+.s12-completeness-list { margin-top: 10px; display: grid; gap: 6px; max-height: 280px; overflow-y: auto; }
+.s12-completeness-item { display: flex; align-items: center; gap: 10px; justify-content: space-between; border: 1px solid #986b26; border-radius: 7px; background: #211c17; padding: 9px 10px; }
+.s12-completeness-item > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.s12-completeness-item strong { display: block; font-size: 12px; color: #fff; }
+.s12-completeness-item small { display: block; margin-top: 4px; color: #ffd28b; font-size: 12px; font-weight: 800; }
+.s12-completeness-item button { flex-shrink: 0; border: 1px solid #fbbf24; border-radius: 6px; background: #fbbf24; color: #291900; font: 800 11px 'Noto Sans Thai', sans-serif; padding: 7px 10px; cursor: pointer; }
+.s12-completeness-item button:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+.s12-case-edit.s12-case-incomplete { border-color: #f59e0b; }
+.s12-case-edit .s12-case-missing-label { display: block; color: #ffd089; font-size: 11px; font-weight: 900; margin-top: 6px; line-height: 1.55; white-space: normal; }
+.s12-case-edit .s12-case-complete-label { display: block; color: #86efac; font-size: 11px; font-weight: 800; margin-top: 4px; }
+.s12-case-missing-note { background: #382810; border: 1px solid #f59e0b; border-radius: 7px; color: #ffda99; padding: 9px; margin: 0 0 12px; font-size: 12px; font-weight: 800; line-height: 1.65; }
+.s12-label.s12-field-missing { color: #ffda99; }
+.s12-label.s12-field-missing input:not([type='file']), .s12-label.s12-field-missing select { border: 2px solid #f59e0b; background: #302416; }
+.s12-label .s12-field-missing-text { color: #ffcb70; font-size: 10px; font-weight: 800; }
+@media (max-width: 600px) { .s12-completeness-item { align-items: flex-start; flex-direction: column; } }

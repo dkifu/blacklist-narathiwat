@@ -6,6 +6,8 @@ import * as XLSX from 'xlsx'
 import JSZip from 'jszip'
 import { supabase } from '../../lib/supabase'
 import './Section12Editor.css'
+// SECTION12_DAILY_AUTO_V1
+import { isSection12AutoMonth, loadSection12Daily, readSection12CentralSaved, section12LegacyCentral, section12SavedAutoCase } from './Section12DailyData'
 
 const WIDTH = 1120
 const HEIGHT = 792
@@ -166,6 +168,15 @@ const resultLabel = key => ({
   not_match: 'ใบหน้าไม่ตรง',
   pending: 'รอตรวจสอบ',
 }[key] || 'รอตรวจสอบ')
+
+// SECTION12_MISSING_ALERTS_V1 — user-entered fields; never infer missing results.
+const section12Missing = item => [
+  ...(!safeText(item?.personGroup) ? [{key:'personGroup', label:'กลุ่มบุคคล'}] : []),
+  ...(normalizeResult(item?.result) === 'pending' ? [{key:'result', label:'ผลการตรวจสอบ'}] : []),
+  ...(!safeText(item?.action) ? [{key:'action', label:'ผลการดำเนินการ'}] : []),
+]
+const section12HasMissing = (item, key) => section12Missing(item).some(field => field.key === key)
+const section12MissingText = item => section12Missing(item).map(field => field.label).join(' · ')
 
 const sum = values =>
   values.reduce((acc, n) => acc + (numeric(n) || 0), 0)
@@ -1198,10 +1209,17 @@ export default forwardRef(function Section12Editor({
   const selectedMonth = Number(month)
   const selectedYear = Number(year)
   const centerId = Number(center?.id)
+  const automaticMonth = isSection12AutoMonth(selectedYear, selectedMonth)
+  const [autoSourceReady, setAutoSourceReady] = useState(false)
+  const [autoNotice, setAutoNotice] = useState('')
+  const [autoArchive, setAutoArchive] = useState([])
 
   const currentMonthCount = (() => {
     const today = new Date()
     const cy = displayYear(year)
+    // Keep the old cutoff for historical reports, but show live statistics for the new automatic months.
+    const [thaiYear, thaiMonth] = today.toLocaleDateString('sv-SE',{timeZone:'Asia/Bangkok'}).split('-').map(Number)
+    if (automaticMonth) return cy < thaiYear ? 12 : cy === thaiYear ? thaiMonth : 0
 
     return cy < today.getFullYear()
       ? 12
@@ -1378,6 +1396,8 @@ export default forwardRef(function Section12Editor({
   const matchedCount = cases.filter(c => c.result === 'match').length
   const unmatchedCount = cases.filter(c => c.result === 'not_match').length
   const ungroupedCount = cases.filter(c => !safeText(c.personGroup)).length
+  const showCompleteness = automaticMonth && autoSourceReady && !loading && !error && cases.length > 0
+  const incompleteCases = showCompleteness ? cases.map((item, index) => ({item,index, missing:section12Missing(item)})).filter(row => row.missing.length > 0) : []
   useEffect(() => {
     if (activePage >= pages) setActivePage(pages - 1)
   }, [activePage, pages])
@@ -1386,6 +1406,13 @@ export default forwardRef(function Section12Editor({
     () => otherStats.map((saved, i) => {
       // เดือนที่เปิด: ใช้เคสในฟอร์มที่แก้อยู่เป็นค่าเริ่มต้น
       let baseline = saved
+      if (isSection12AutoMonth(selectedYear, i + 1) && automaticMonth) {
+        if (i !== selectedMonth - 1) return saved
+        if (!saved && !cases.length) return null
+        const matched = cases.filter(c => c.result === 'match').length
+        const unmatched = cases.filter(c => c.result === 'not_match').length
+        return { alerts: cases.length, matched, unmatched, pending: cases.length - matched - unmatched }
+      }
       if (i === selectedMonth - 1 && (isSaved || cases.length > 0)) {
         const matched = cases.filter(c => c.result === 'match').length
         const unmatched = cases.filter(c => c.result === 'not_match').length
@@ -1423,6 +1450,8 @@ export default forwardRef(function Section12Editor({
       pendingAlertEdits,
       cases,
       selectedMonth,
+      selectedYear,
+      automaticMonth,
       isSaved,
     ]
   )
@@ -1445,7 +1474,7 @@ export default forwardRef(function Section12Editor({
     alertOverrides[String(editAlertMonth + 1)]
 
   const editPreviousAlertStat = (field, value) => {
-    if (editAlertMonth < 0 || editAlertMonth >= alertEditLimit) return
+    if (editAlertMonth < 0 || editAlertMonth >= alertEditLimit || isSection12AutoMonth(selectedYear, editAlertMonth + 1)) return
     const raw = String(value).replace(/\D/g, '')
     if (raw.length > 9) return
 
@@ -1471,7 +1500,8 @@ export default forwardRef(function Section12Editor({
   const setPreviousAlertZeros = () => {
     if (
       editAlertMonth < 0 ||
-      editAlertMonth >= alertEditLimit
+      editAlertMonth >= alertEditLimit ||
+      isSection12AutoMonth(selectedYear, editAlertMonth + 1)
     ) return
 
     const key = String(editAlertMonth + 1)
@@ -1492,7 +1522,7 @@ export default forwardRef(function Section12Editor({
   }
 
   const resetPreviousAlertStat = () => {
-    if (editAlertMonth < 0 || editAlertMonth >= alertEditLimit) return
+    if (editAlertMonth < 0 || editAlertMonth >= alertEditLimit || isSection12AutoMonth(selectedYear, editAlertMonth + 1)) return
     setPendingAlertEdits(prev => ({
       ...prev,
       [String(editAlertMonth + 1)]: {
@@ -1513,6 +1543,9 @@ export default forwardRef(function Section12Editor({
     setLoading(true)
     setError('')
     setMessage('')
+    setAutoSourceReady(false)
+    setAutoNotice('')
+    setAutoArchive([])
     setAnnual(emptyAnnual())
     setCases([])
     setOtherStats(Array(12).fill(null))
@@ -1527,8 +1560,31 @@ export default forwardRef(function Section12Editor({
     setOpenCase(null)
     setEditMonth(Math.max(0, visibleCount - 1))
 
+    const applyDaily = (daily, baseAnnual, baseStats, wasSaved) => {
+      if (!live) return
+      setAnnual(normalizeAnnual(baseAnnual).map((n, i) => isSection12AutoMonth(selectedYear, i + 1) ? daily.annual[i] : n))
+      setOtherStats(Array.from({length:12}, (_, i) => isSection12AutoMonth(selectedYear, i + 1) ? daily.stats[i] : (baseStats?.[i] ?? null)))
+      setCases(daily.cases.map(c => ({...c, time:formattedCaseTime(c.time), result:normalizeResult(c.result)})))
+      setAutoArchive(daily.archive)
+      setAutoNotice(daily.notice)
+      setIsSaved(!!wasSaved || daily.known)
+      setAutoSourceReady(true)
+    }
+
     if (sctAggregate) {
       const aggregate = sctAggregate.sections[12]
+      if (automaticMonth) {
+        ;(async () => {
+          try {
+            const saved = await readSection12CentralSaved(selectedYear, selectedMonth, !aggregate)
+            const base = aggregate || section12LegacyCentral(saved, selectedMonth)
+            const daily = await loadSection12Daily(selectedYear, selectedMonth, 10, saved)
+            applyDaily(daily, base.annual, base.otherStats, base.saved)
+          } catch (e) { if (live) setError(e.message || 'โหลดข้อมูลรายวันไม่สำเร็จ') }
+          finally { if (live) setLoading(false) }
+        })()
+        return () => { live = false }
+      }
       setAnnual(aggregate?.annual || emptyAnnual())
       setCases((aggregate?.cases || []).map(c => ({
         ...EMPTY_CASE(), ...c,
@@ -1683,6 +1739,11 @@ export default forwardRef(function Section12Editor({
           }
         }
 
+        if (automaticMonth) {
+          const daily = await loadSection12Daily(selectedYear, selectedMonth, centerId, records.map(r => ({ ...r, center_id:centerId })))
+          if (!live) return
+          applyDaily(daily, source?.annual, next, !!current)
+        }
         setSavedReportAlertEdits(currentLocal)
         setAlertOverrides(merged)
       } catch (e) {
@@ -1709,6 +1770,7 @@ export default forwardRef(function Section12Editor({
     visibleCount,
     validReport,
     sctAggregate,
+    automaticMonth,
   ])
 
   // ========================================
@@ -1743,6 +1805,7 @@ export default forwardRef(function Section12Editor({
   // ========================================
 
   const changeAnnual = (index, value) => {
+    if (isSection12AutoMonth(selectedYear, index + 1)) return
     setAnnual(prev =>
       prev.map((item, i) =>
         index === i ? value : item
@@ -1752,11 +1815,14 @@ export default forwardRef(function Section12Editor({
     setDirty(true)
   }
 
+  const autoFieldLocked = (c, key) => !!c.sourceKey && !c.manualFields?.includes(key) &&
+    (key === 'result' ? normalizeResult(c.result) !== 'pending' : !!safeText(c[key]))
+
   const editCase = (id, key, value) => {
     setCases(prev =>
       prev.map(c =>
-        c.id === id
-          ? { ...c, [key]: value }
+        c.id === id && !autoFieldLocked(c,key)
+          ? { ...c, [key]: value, ...(c.sourceKey ? { manualFields:[...new Set([...(c.manualFields || []),key])] } : {}) }
           : c
       )
     )
@@ -1910,6 +1976,7 @@ export default forwardRef(function Section12Editor({
     if (
       !file ||
       !canEdit ||
+      automaticMonth ||
       loading ||
       saving
     ) return
@@ -2165,6 +2232,7 @@ export default forwardRef(function Section12Editor({
       const save = async () => {
         if (
           !validReport ||
+          (automaticMonth && !autoSourceReady) ||
           !canEdit ||
           saving ||
           loading ||
@@ -2194,11 +2262,12 @@ export default forwardRef(function Section12Editor({
       const content = {
         version: 1,
         annual: normalizeAnnual(annual),
-        cases: cases.map(c => ({
+        cases: cases.map(c => section12SavedAutoCase({
           ...c,
           time: formattedCaseTime(c.time),
           result: normalizeResult(c.result),
         })),
+        ...(automaticMonth ? {autoSupplementArchive:autoArchive.map(section12SavedAutoCase)} : {}),
         alertStatEdits: nextLocalAlertEdits,
       }
 
@@ -2351,10 +2420,12 @@ export default forwardRef(function Section12Editor({
       !error &&
       !groupsLoading &&
       !groupsError &&
-      validReport,
+      (validReport || (automaticMonth && !!sctAggregate)) &&
+      (!automaticMonth || autoSourceReady),
 
     hasData: () =>
       isSaved &&
+      (!automaticMonth || autoSourceReady) &&
       (
         displayAnnual.some(v => v != null) ||
         cases.length > 0
@@ -2477,7 +2548,7 @@ export default forwardRef(function Section12Editor({
             <button
               className="s12-secondary"
               type="button"
-              disabled={saving || loading}
+              disabled={saving || loading || automaticMonth}
               onClick={() =>
                 uploadRef.current?.click()
               }
@@ -2531,7 +2602,7 @@ export default forwardRef(function Section12Editor({
                 type="text"
                 inputMode="numeric"
                 value={annual[editMonth] ?? ''}
-                disabled={!visibleCount}
+                disabled={!visibleCount || isSection12AutoMonth(selectedYear, editMonth + 1)}
                 placeholder="ยังไม่มีข้อมูล"
                 onFocus={e =>
                   e.target.select()
@@ -2607,7 +2678,7 @@ export default forwardRef(function Section12Editor({
                               pattern="[0-9]*"
                               maxLength={9}
                               value={selectedAlertStat[item.key] ?? ''}
-                              disabled={loading || saving}
+                              disabled={loading || saving || isSection12AutoMonth(selectedYear, editAlertMonth + 1)}
                               onFocus={event => event.target.select()}
                               onChange={event =>
                                 editPreviousAlertStat(item.key, event.target.value)
@@ -2621,7 +2692,7 @@ export default forwardRef(function Section12Editor({
                           type="button"
                           className="s12-past-stats-reset"
                           onClick={setPreviousAlertZeros}
-                          disabled={loading || saving}
+                          disabled={loading || saving || isSection12AutoMonth(selectedYear, editAlertMonth + 1)}
                         >
                           ตั้งค่าเดือนนี้เป็น 0 ทั้ง 3 รายการ
                       </button>
@@ -2638,7 +2709,7 @@ export default forwardRef(function Section12Editor({
                         type="button"
                         className="s12-past-stats-reset"
                         onClick={resetPreviousAlertStat}
-                        disabled={loading || saving || !selectedAlertOverride || selectedAlertOverride.deleted}
+                        disabled={loading || saving || isSection12AutoMonth(selectedYear, editAlertMonth + 1) || !selectedAlertOverride || selectedAlertOverride.deleted}
                       >
                         ↺ กลับไปใช้จำนวนจากรายการเคสจริง
                       </button>
@@ -2661,6 +2732,7 @@ export default forwardRef(function Section12Editor({
             <button
               className="s12-secondary"
               type="button"
+              disabled={automaticMonth}
               onClick={() => {
                 const c = EMPTY_CASE()
                 setCases(prev => [...prev, c])
@@ -2675,7 +2747,7 @@ export default forwardRef(function Section12Editor({
               {cases.map((c, i) => (
                 <div
                   key={c.id}
-                  className="s12-case-edit"
+                  className={`s12-case-edit${showCompleteness && section12Missing(c).length ? ' s12-case-incomplete' : ''}`}
                 >
                   <button
                     type="button"
@@ -2701,6 +2773,9 @@ export default forwardRef(function Section12Editor({
                         {' '}
                         {c.photo ? '· มีรูป' : ''}
                       </small>
+                      {showCompleteness && (section12Missing(c).length > 0
+                        ? <small className="s12-case-missing-label">⚠ ยังขาด: {section12MissingText(c)}</small>
+                        : <small className="s12-case-complete-label">✓ ข้อมูลครบแล้ว</small>)}
                     </span>
 
                     <strong>
@@ -2710,6 +2785,8 @@ export default forwardRef(function Section12Editor({
 
                   {openCase === c.id && (
                     <div className="s12-case-form">
+                      {showCompleteness && section12Missing(c).length > 0 && <p className="s12-case-missing-note">⚠ กรุณากรอกเพิ่มเติม: {section12MissingText(c)}</p>}
+                      {c.sourceKey && <p className="s12-hint">จาก VSS05 อัตโนมัติ · กรอกเฉพาะข้อมูลที่ยังขาด{c.sourceOwner ? ` · เจ้าของคดี: ${c.sourceOwner}` : ''}{c.sourceResult ? ` · ผลตรวจต้นทาง: ${c.sourceResult}` : ''}</p>}
                       {[
                         ['date', 'วันที่แจ้งเตือน'],
                         ['time', 'เวลา'],
@@ -2722,9 +2799,10 @@ export default forwardRef(function Section12Editor({
                       ].map(([key, title]) => (
                         <label
                           key={key}
-                          className="s12-label"
+                          className={`s12-label${showCompleteness && section12HasMissing(c,key) ? ' s12-field-missing' : ''}`}
                         >
                           {title}
+                          {showCompleteness && section12HasMissing(c,key) && <small className="s12-field-missing-text">ยังไม่ได้ระบุข้อมูล</small>}
                           {key === 'personGroup' ? (
                             <select value={c.personGroup || ''} disabled={groupsLoading || !!groupsError}
                               onChange={e => editCase(c.id, key, e.target.value)}>
@@ -2737,6 +2815,7 @@ export default forwardRef(function Section12Editor({
                           ) : <input
                             type="text"
                             value={c[key] || ''}
+                            readOnly={autoFieldLocked(c,key)}
                             onChange={e =>
                               editCase(
                                 c.id,
@@ -2756,10 +2835,12 @@ export default forwardRef(function Section12Editor({
                         </label>
                       ))}
 
-                      <label className="s12-label">
+                      <label className={`s12-label${showCompleteness && section12HasMissing(c,'result') ? ' s12-field-missing' : ''}`}>
                         ผลตรวจใบหน้า
+                        {showCompleteness && section12HasMissing(c,'result') && <small className="s12-field-missing-text">ยังรอผลการตรวจสอบ</small>}
                         <select
                           value={c.result}
+                          disabled={autoFieldLocked(c,'result')}
                           onChange={e =>
                             editCase(
                               c.id,
@@ -2794,6 +2875,7 @@ export default forwardRef(function Section12Editor({
                             className="s12-file-input"
                             type="file"
                             accept="image/jpeg,image/png,image/webp"
+                            disabled={autoFieldLocked(c,'photo')}
                             onChange={async e => {
                               const file = e.target.files?.[0]
                               e.target.value = ''
@@ -2810,6 +2892,7 @@ export default forwardRef(function Section12Editor({
                                           ...item,
                                           photo,
                                           photoName: file.name,
+                                          ...(item.sourceKey ? {manualFields:[...new Set([...(item.manualFields || []),'photo'])]} : {}),
                                         }
                                       : item
                                   )
@@ -2866,6 +2949,7 @@ export default forwardRef(function Section12Editor({
                       <button
                         type="button"
                         className="s12-danger"
+                        disabled={!!c.sourceKey}
                         onClick={() => {
                           if (
                             !window.confirm(
@@ -2906,6 +2990,7 @@ export default forwardRef(function Section12Editor({
                 loading ||
                 saving ||
                 !!error ||
+                (automaticMonth && !autoSourceReady) ||
                 !validReport
               }
               onClick={save}
@@ -2959,6 +3044,34 @@ export default forwardRef(function Section12Editor({
         className="s12-preview"
         ref={previewRef}
       >
+        {automaticMonth && autoNotice && <p className="s12-hint" role="status">{autoNotice}</p>}
+        {/* Screen-only completeness panel: capture() renders pageRefs, not this panel. */}
+        {showCompleteness && (
+          <section className={`s12-completeness${incompleteCases.length ? '' : ' is-complete'}`} aria-label="สถานะความครบถ้วนของข้อมูลเคส" data-html2canvas-ignore="true">
+            <div className="s12-completeness-head">
+              <strong>{incompleteCases.length ? `⚠ พบ ${incompleteCases.length} เคสที่ข้อมูลยังไม่ครบ` : '✓ ข้อมูลเคสครบแล้ว'}</strong>
+              <span className="s12-completeness-count">ครบ {cases.length - incompleteCases.length}/{cases.length} เคส · ยังขาด {incompleteCases.length} เคส</span>
+            </div>
+            {incompleteCases.length > 0 && <>
+              <p className="s12-completeness-help">{canEdit ? 'กรุณากรอกข้อมูลที่ขาดแล้วกดบันทึกหัวข้อ 12' : sctAggregate ? 'กรุณาให้ศูนย์ต้นทางกรอกข้อมูลเพิ่มเติม' : 'เปิดโหมดแก้ไขเพื่อกรอกข้อมูลเพิ่มเติม'} · ไม่ติดใน PDF</p>
+              <div className="s12-completeness-list">
+                {incompleteCases.map(({item,index,missing}) => (
+                  <div className="s12-completeness-item" key={item.id}>
+                    <div>
+                      <strong>เคส {index + 1} · {item.target || 'ไม่ระบุชื่อ'}{item.sourceCenter ? ` · ${item.sourceCenter}` : ''}</strong>
+                      <small>ยังขาด: {missing.map(field => field.label).join(' · ')}</small>
+                    </div>
+                    <button type="button" onClick={() => {
+                      setActivePage(2 + Math.floor(index / CASES_PER_PAGE))
+                      setEditPanel(1)
+                      if (canEdit) setOpenCase(item.id)
+                    }}>{canEdit ? 'กรอกข้อมูล' : 'ดูเคส'}</button>
+                  </div>
+                ))}
+              </div>
+            </>}
+          </section>
+        )}
         <div className="s12-tabs">
           {pageLabels.map((title, i) => (
             <button

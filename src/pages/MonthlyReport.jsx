@@ -20,6 +20,8 @@ import Section10Editor from './monthly/Section10Editor'
 // SECTION10_GLOBAL_GROUPS_V2: editor receives admin-only menu permission.
 import Section11Editor from './monthly/Section11Editor'
 import Section12Editor from './monthly/Section12Editor'
+import { isSection12AutoMonth } from './monthly/Section12DailyData'
+// SECTION12_MONTHLY_COMPLETE_V1
 import { loadSctMergedData } from './monthly/SctMergedData'
 const MONTHS = [
   { value: 1, label: 'มกราคม' },
@@ -385,6 +387,7 @@ function MonthlyReport({ profile }) {
   const [sctLoading, setSctLoading] = useState(false)
   const [sctError, setSctError] = useState('')
   const [sctRefresh, setSctRefresh] = useState(0)
+  const [s12MonthStatus, setS12MonthStatus] = useState(null)
   const [sctExpandedId, setSctExpandedId] = useState(null)
   const [sctDetailCenterId, setSctDetailCenterId] = useState(null)
   const [pdfExportCenterId, setPdfExportCenterId] = useState(null)
@@ -465,6 +468,48 @@ function MonthlyReport({ profile }) {
     if (isSctMode) setEditorOpen(true)
     loadMonthlyReport()
   }, [selectedCenterId, month, year])
+
+  // SECTION12_MONTHLY_COMPLETE_V1: status-only RPC; no access to other centers' cases.
+  const s12AutoStatus = isSection12AutoMonth(year, month)
+  const s12StatusKey = `${profile?.id || ''}:${year}:${month}`
+  useEffect(() => {
+    let live = true, busy = false
+    setS12MonthStatus(null)
+    if (!s12AutoStatus || !profile?.id || !selectedCenterId) return () => { live = false }
+    const refresh = async () => {
+      if (busy || !live) return
+      busy = true
+      try {
+        const {data,error} = await supabase.rpc('section12_monthly_status', {
+          p_report_year:Number(year), p_report_month:Number(month),
+        })
+        if (error) throw error
+        const rows = Array.isArray(data) ? data : []
+        const byCenter = Object.fromEntries(rows.map(row => [Number(row.center_id), row]))
+        if (SCT_STATUS_CENTERS.some(c => !byCenter[c.id] || typeof byCenter[c.id].complete !== 'boolean')) {
+          throw new Error('สถานะหัวข้อ 12 ไม่ครบทั้ง 6 ศูนย์')
+        }
+        if (live) setS12MonthStatus({key:s12StatusKey,byCenter,error:''})
+      } catch (e) {
+        if (live) setS12MonthStatus({key:s12StatusKey,byCenter:{},error:e.message || 'ตรวจสอบสถานะหัวข้อ 12 ไม่สำเร็จ'})
+      } finally { busy = false }
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 60000)
+    window.addEventListener('focus', refresh)
+    return () => { live = false; window.clearInterval(timer); window.removeEventListener('focus',refresh) }
+  }, [s12AutoStatus, s12StatusKey, selectedCenterId, sctRefresh])
+  const s12Status = s12MonthStatus?.key === s12StatusKey ? s12MonthStatus : null
+  const hasStatusSection = (entry, id) => id === 12 && s12AutoStatus
+    ? s12Status?.byCenter?.[Number(entry?.center?.id)]?.complete === true
+    : sctHasSection(entry, id)
+  const s12StatusTitle = centerId => {
+    if (!s12Status) return 'กำลังตรวจสอบข้อมูลหัวข้อ 12'
+    if (s12Status.error) return 'ตรวจสอบหัวข้อ 12 ไม่สำเร็จ: '+s12Status.error
+    const row = s12Status.byCenter?.[Number(centerId)]
+    if (!row) return 'ยังไม่มีสถานะ'
+    return `TCC ${row.tcc_days}/${row.expected_days} วัน · VSS05 ${row.vss05_days}/${row.expected_days} วัน · ${row.complete ? 'ครบทุกเงื่อนไขแล้ว' : 'ยังไม่ครบเงื่อนไข'}`
+  }
 
   // The consolidated report is computed from the six source-center reports.
   // Never insert or modify their source rows when viewing as ศปก.ตร.สน.
@@ -815,10 +860,17 @@ function MonthlyReport({ profile }) {
   }
   if (isSctMode) {
     for (const item of SCT_REQUIRED_SECTIONS) {
-      if (sctEntries.some(entry => sctHasSection(entry, item.id))) {
+      if (sctEntries.some(entry => hasStatusSection(entry, item.id))) {
         savedSectionIdSet.add(item.id)
       }
     }
+  }
+  if (s12AutoStatus) {
+    savedSectionIdSet.delete(12)
+    const complete = isSctMode
+      ? SCT_STATUS_CENTERS.every(c => s12Status?.byCenter?.[c.id]?.complete === true)
+      : s12Status?.byCenter?.[Number(selectedCenterId)]?.complete === true
+    if (complete) savedSectionIdSet.add(12)
   }
   const sctDetailEntry = sctEntries.find(entry =>
     String(entry.center.id) === String(sctDetailCenterId)
@@ -845,12 +897,18 @@ function MonthlyReport({ profile }) {
     ? exportEntry?.center || null : selectedCenter
   const sctCompletedCount = sctEntries.filter(entry =>
     !entry.error && entry.report &&
-    SCT_REQUIRED_SECTIONS.every(item => sctHasSection(entry, item.id))
+    SCT_REQUIRED_SECTIONS.every(item => hasStatusSection(entry, item.id))
   ).length
   // SCT_STATUS_ALL_CENTERS_V2: show a compact 6/6 progress pill.
   // Never treat loading or permission errors as zero-completeness.
   const sctSectionProgress = sectionId => {
     const total = SCT_STATUS_CENTERS.length
+    if (sectionId === 12 && s12AutoStatus) {
+      if (!s12Status) return { label:`…/${total}`, state:'pending', title:'กำลังตรวจสอบหัวข้อ 12' }
+      if (s12Status.error) return { label:`?/${total}`, state:'unknown', title:s12Status.error }
+      const count = SCT_STATUS_CENTERS.filter(c => s12Status.byCenter?.[c.id]?.complete === true).length
+      return {label:`${count}/${total}`,state:count===total?'complete':'missing',title:count===total?'ครบทุกศูนย์':`ยังขาด ${total-count} ศูนย์`}
+    }
     if (sctLoading) {
       return { label: `…/${total}`, state: 'pending', title: 'กำลังตรวจสอบ' }
     }
@@ -1568,7 +1626,7 @@ function MonthlyReport({ profile }) {
           {sctError && <p className="sct-status-error" role="alert">{sctError}</p>}
           <div className="sct-center-grid">
             {sctEntries.map(entry => {
-              const count = SCT_REQUIRED_SECTIONS.filter(item => sctHasSection(entry, item.id)).length
+              const count = SCT_REQUIRED_SECTIONS.filter(item => hasStatusSection(entry, item.id)).length
               const complete = !entry.error && count === SCT_REQUIRED_SECTIONS.length
               const expanded = String(sctExpandedId) === String(entry.center.id)
               return <div className="sct-center-status" key={entry.center.id}>
@@ -1589,7 +1647,7 @@ function MonthlyReport({ profile }) {
                     disabled={!entry.report || !(isSctMode || canChooseCenter || Number(selectedCenterId) === Number(entry.center.id))}
                     title={!isSctMode && !canChooseCenter && Number(selectedCenterId) !== Number(entry.center.id)
                       ? 'ดูสถานะได้ แต่ไม่สามารถเปิดข้อมูลของศูนย์อื่น' : ''}
-                    className={sctHasSection(entry, section.id) ? 'ready' : 'missing'}
+                    className={hasStatusSection(entry, section.id) ? 'ready' : 'missing'}
                     onClick={() => {
                       setSelectedSection(section.id)
                       if (isSctMode) {
@@ -1605,7 +1663,7 @@ function MonthlyReport({ profile }) {
                       setEditMode(false)
                     }}>
                     <span>{sctSectionLabel(section.id)} {section.title}</span>
-                    <b>{sctHasSection(entry, section.id) ? 'มีข้อมูล' : 'ยังไม่ครบ'}</b>
+                    <b>{section.id===12 && s12AutoStatus && !s12Status ? 'กำลังตรวจสอบ' : section.id===12 && s12AutoStatus && s12Status?.error ? 'ตรวจสอบไม่ได้' : hasStatusSection(entry, section.id) ? 'มีข้อมูล' : 'ยังไม่ครบ'}</b>
                   </button>)}
                 </div>}
               </div>
@@ -1653,6 +1711,7 @@ function MonthlyReport({ profile }) {
                 savedSectionIdSet.has(section.id)
                   ? 'has-data'
                   : '',
+                section.id===12 && s12AutoStatus && !savedSectionIdSet.has(12) ? (!s12Status || s12Status.error ? 's12-month-unknown' : 's12-month-incomplete') : '',
                 // SCT_MONTHLY_SIDEBAR_SCT_ONLY_V3 — sidebar badge only in ศปก.ตร.สน. mode
                 isSctMode && section.id !== 1
                   ? 'sct-progress-item'
@@ -1667,7 +1726,8 @@ function MonthlyReport({ profile }) {
                 }
               }}
             >
-              <span className="monthly-section-number">
+              <span className="monthly-section-number"
+                title={section.id===12 && s12AutoStatus ? (isSctMode ? sctSectionProgress(12).title : s12StatusTitle(selectedCenterId)) : undefined}>
                 {String(section.id).padStart(2, '0')}
               </span>
               {!collapseSectionList && (

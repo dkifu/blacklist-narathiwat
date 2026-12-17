@@ -733,6 +733,8 @@ function newSight(prev){ return {place:prev?prev.place:'', d:prev?prev.d:(S?S.en
 function newItem(kind){
   return kind==='face'
     ? {
+        // VSS05_FACE_REFERENCE_V1: hidden stable source identity.
+        vss05Key:crypto.randomUUID(),
         name:'',
         owner:'',
         type:'',
@@ -1407,6 +1409,10 @@ function vss05Refresh() {
   vss05Msg('VSS05_DAILY_GET_REQUEST',{requestId:vss05Req,reportDate:S.reportDate});
 }
 function vss05CleanItem(item,kind) {
+  // Keep an existing identity; initialize legacy/new drafts once only.
+  if(kind==='face' && !String(item.vss05Key||'').trim()) {
+    item.vss05Key=crypto.randomUUID();
+  }
   const keep = kind === 'face' ? ['name','owner','type','result','arrest','vss05Key']
     : ['plate','prov','owner','type','result','arrest','vss05Key'];
   const out = {};
