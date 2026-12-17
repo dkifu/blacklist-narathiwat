@@ -10,6 +10,23 @@ import {
 import html2canvas from 'html2canvas'
 import { supabase } from '../../lib/supabase'
 import './Section03Editor.css'
+// SECTION03_CURRENT_REVIEW_V1
+const s03Today = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0,10)
+const s03MonthCount = year => {
+  const today = s03Today()
+  const y = Number(today.slice(0,4))
+  return year < y ? 12 : year === y ? Number(today.slice(5,7)) : 0
+}
+const s03Auto = (year, month) => year > 2026 || (year === 2026 && Number(month) === 12)
+async function s03Review(year,month,centerId) {
+  const {data,error}=await supabase.rpc('section03_review_get',{
+    p_report_year:Number(year),p_report_month:Number(month),p_center_id:Number(centerId),
+  })
+  if(error) throw error
+  if(!Array.isArray(data)||data.length!==1||typeof data[0].source_signature!=='string') throw new Error('ตรวจสอบสถานะหัวข้อ 03 ไม่สำเร็จ')
+  return data[0]
+}
+
 
 const MONTHS = [
   'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.',
@@ -219,14 +236,11 @@ const Section03Editor = forwardRef(function Section03Editor({
   const calendarYear =
     selectedYear >= 2400 ? selectedYear - 543 : selectedYear
 
-  const today = new Date()
-
-        const editableMonthCount =
-        calendarYear < today.getFullYear()
-            ? 12
-            : calendarYear === today.getFullYear()
-            ? today.getMonth()
-            : 0
+  const editableMonthCount = s03MonthCount(calendarYear)
+  const autoReview = s03Auto(calendarYear,month) && !sctAggregate && Number(center?.id) !== 10
+  const [review,setReview] = useState(null)
+  const [reviewBusy,setReviewBusy] = useState(false)
+  const [reloadVersion,setReloadVersion] = useState(0)
 
         // SECTION03_REPORT_MONTH_CUTOFF_V1
         // Keep the original full-year state and save logic intact.
@@ -245,6 +259,7 @@ const Section03Editor = forwardRef(function Section03Editor({
 
     const load = async () => {
       setLoading(true)
+      setReview(null)
       setError('')
       setRows([])
       setSourceRows([])
@@ -269,18 +284,14 @@ const Section03Editor = forwardRef(function Section03Editor({
 
       try {
         const centerId = Number(center?.id)
-        const now = new Date()
+        const todayThai = s03Today()
 
         if (!centerId || !Number.isInteger(calendarYear)) {
           throw new Error('ไม่พบข้อมูลศูนย์หรือปีรายงาน')
         }
 
-        const completedMonths =
-          calendarYear < now.getFullYear()
-            ? 12
-            : calendarYear === now.getFullYear()
-              ? now.getMonth()
-              : 0
+        const completedMonths = s03MonthCount(calendarYear)
+        const beforeReview = autoReview ? await s03Review(year,month,centerId) : null
 
         const monthlyValues = {}
         const utilizedValues = {}
@@ -309,6 +320,7 @@ const Section03Editor = forwardRef(function Section03Editor({
                   .eq('center_id', centerId)
                   .gte(dateField, `${calendarYear}-01-01`)
                   .lt(dateField, endExclusive)
+                  .lte(dateField, todayThai)
                   .order(dateField, { ascending: true })
                   .order('incident_type', { ascending: true })
                   .range(offset, offset + pageSize - 1)
@@ -468,7 +480,12 @@ const displayRows = nextRows.map(row => ({
     }
     }
 
+    const afterReview = autoReview ? await s03Review(year,month,centerId) : null
+    if (beforeReview && afterReview?.source_signature !== beforeReview.source_signature) {
+      throw new Error('ข้อมูลต้นทางเปลี่ยนระหว่างโหลด กรุณาเปิดรายงานใหม่')
+    }
     if (active) {
+    setReview(afterReview)
     setSourceRows(
         nextRows.map(row => ({
         ...row,
@@ -501,7 +518,7 @@ const displayRows = nextRows.map(row => ({
 
     load()
     return () => { active = false }
-  }, [center?.id, calendarYear, report?.id, sctAggregate])
+  }, [center?.id, calendarYear, report?.id, sctAggregate, month, year, autoReview, reloadVersion])
 
   
   // =========================================
@@ -564,7 +581,7 @@ useEffect(() => {
   // Derive report-only rows; never erase later-month saved overrides.
   const reportRows = rows.map(row => {
     const values = Array.from({ length: 12 }, (_, index) =>
-      index < reportMonthCount ? (row.values[index] ?? null) : null
+      index < reportMonthCount ? (row.values[index] ?? 0) : null
     )
     const total = values.some(value => value != null)
       ? values.reduce((sum, value) => sum + Number(value ?? 0), 0)
@@ -573,7 +590,7 @@ useEffect(() => {
     // Normal centers: explicit manual values remain report-specific.
     // Aggregate: only infer auto mode when utilized equals its original total.
     const isAutoUtilized = sctAggregate
-      ? row.utilized === row.total
+      ? false
       : !manualUtilizedKeys.includes(row.key)
 
     return { ...row, values, total,
@@ -752,7 +769,7 @@ const hasSourceDifferences =
         const monthChanges = {}
 
         row.values.forEach((value, index) => {
-            // ไม่บันทึกเดือนปัจจุบันและเดือนอนาคต
+            // ไม่บันทึกเดือนอนาคต; เดือนปัจจุบันแก้ได้
             if (index >= editableMonthCount) return
 
             if (value !== original.values[index]) {
@@ -801,6 +818,7 @@ const hasSourceDifferences =
         setSaveMessage('บันทึกข้อมูลรายงานเรียบร้อยแล้ว')
 
         onDataChange?.()
+        if (autoReview) setReloadVersion(v=>v+1)
 
     } catch (err) {
         console.error('Save Section 03 error:', err)
@@ -817,6 +835,27 @@ const hasSourceDifferences =
 
 
     
+    const confirmSection03 = async () => {
+      if (!canEdit || !autoReview || !review?.can_confirm || hasManualChanges || sectionSaving || reviewBusy || review.confirmed) return
+      setReviewBusy(true)
+      setSaveMessage('')
+      try {
+        const {error}=await supabase.rpc('section03_review_confirm',{
+          p_report_year:Number(year),p_report_month:Number(month),p_center_id:Number(center.id),
+          p_expected_signature:review.source_signature,
+        })
+        if(error) throw error
+        setSaveStatus('success')
+        setSaveMessage('ยืนยันข้อมูลเรียบร้อยแล้ว')
+        onDataChange?.()
+        window.dispatchEvent(new Event('vss-section03-review-change'))
+        setReloadVersion(v=>v+1)
+      } catch(e) {
+        setSaveStatus('error')
+        setSaveMessage(e.message || 'ยืนยันข้อมูลไม่สำเร็จ')
+      } finally { setReviewBusy(false) }
+    }
+
     const resetManualChanges = () => {
         setRows(
             sourceRows.map(row => ({
@@ -983,6 +1022,13 @@ useImperativeHandle(ref, () => ({
       </div>
 
       <div className="section03-panel-body">
+        {autoReview && <div className="section03-review-controls">
+          <div className={`section03-review-status ${review?.confirmed && !hasManualChanges ? 'confirmed' : ''}`} role="status">
+            {hasManualChanges ? 'มีการแก้ไข · กรุณาบันทึกแบบร่าง' : review?.confirmed ? 'ยืนยันข้อมูลแล้ว' : review?.source_changed ? 'ข้อมูลเปลี่ยน · รอตรวจสอบใหม่' : review?.can_confirm ? 'สิ้นเดือนแล้ว · รอยืนยัน' : 'ยังไม่สิ้นเดือน · รอยืนยัน'}
+          </div>
+          <button type="button" className="section03-refresh-button" disabled={sectionSaving || reviewBusy || hasManualChanges} onClick={()=>setReloadVersion(v=>v+1)}>รีเฟรชข้อมูลสถิติ</button>
+        </div>}
+
 
         <label className="section03-field-label">
           เลือกเดือนที่ต้องการแก้ไข
@@ -995,7 +1041,7 @@ useImperativeHandle(ref, () => ({
           onChange={e => setEditMonth(Number(e.target.value))}
         >
           {reportMonthCount === 0 && (
-            <option value="">ยังไม่มีเดือนที่ปิดแล้ว</option>
+            <option value="">ยังไม่มีเดือนที่แสดงได้</option>
           )}
 
           {MONTHS.slice(0, reportMonthCount).map(
@@ -1104,7 +1150,7 @@ useImperativeHandle(ref, () => ({
         type="button"
         className="section03-save-button"
         disabled={
-            sectionSaving ||
+            sectionSaving || reviewBusy ||
             !hasManualChanges ||
             !report?.id
         }
@@ -1112,9 +1158,14 @@ useImperativeHandle(ref, () => ({
         >
         {sectionSaving
             ? 'กำลังบันทึก...'
-            : 'บันทึกข้อมูลรายงาน'}
+            : autoReview ? 'บันทึกแบบร่าง' : 'บันทึกข้อมูลรายงาน'}
         </button>
 
+        {autoReview && <button type="button" className="section03-confirm-button"
+          disabled={!review?.can_confirm || review.confirmed || hasManualChanges || sectionSaving || reviewBusy}
+          onClick={confirmSection03}>
+          {reviewBusy ? 'กำลังยืนยัน...' : review?.confirmed ? 'ยืนยันแล้ว' : 'ยืนยันข้อมูลหลังสิ้นเดือน'}
+        </button>}
         {saveMessage && (
         <p className={`section03-save-message ${saveStatus}`}>
             {saveMessage}
@@ -1239,7 +1290,7 @@ useImperativeHandle(ref, () => ({
           <Section03Chart rows={reportRows} year={selectedYear} />
 
           <p className="section03-note">
-            ข้อมูลสะสมถึงเดือนรายงานที่เลือก · ไม่รวมเดือนที่ยังไม่ปิด
+            ข้อมูลสะสมถึงเดือนรายงานที่เลือก · เดือนปัจจุบันแสดงข้อมูลที่บันทึกแล้ว
           </p>
         </div>  {/* paper */}
         </div>    {/* paper-stage */}

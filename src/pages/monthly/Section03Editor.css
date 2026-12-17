@@ -769,3 +769,16 @@ input[type="number"] {
   line-height: 1.6;
 }
 
+
+/* SECTION03_CURRENT_REVIEW_V1: editor controls only */
+.section03-panel .section03-panel-body { display:flex; flex-direction:column; gap:14px; }
+.section03-panel .section03-review-controls { display:grid; gap:10px; }
+.section03-panel .section03-review-status { padding:12px; border:1px solid #a76c2b; border-radius:10px; color:#f3c178; background:#2a231e; font-size:13px; font-weight:600; line-height:1.5; }
+.section03-panel .section03-review-status.confirmed { color:#9ce0ba; background:#19382d; border-color:#347a58; }
+.section03-panel .section03-refresh-button, .section03-panel .section03-confirm-button { width:100%; min-height:42px; padding:10px 12px; border:1px solid #3c4b5e; border-radius:9px; background:#263343; color:#e7edf6; font:inherit; font-size:13px; font-weight:700; cursor:pointer; }
+.section03-panel .section03-confirm-button { background:#176347; border-color:#26805c; }
+.section03-panel .section03-refresh-button:disabled, .section03-panel .section03-confirm-button:disabled { opacity:.5; cursor:not-allowed; }
+.section03-panel .section03-edit-fields, .section03-panel .section03-utilized-block { display:grid; gap:12px; }
+.section03-panel .section03-edit-field, .section03-panel .section03-utilized-field { margin:0; }
+.section03-panel .section03-edit-field input, .section03-panel .section03-utilized-field input, .section03-panel .section03-month-select { min-height:42px; font-size:14px; }
+.section03-panel .section03-save-button, .section03-panel .section03-reset-button { margin:0; min-height:42px; font-size:13px; }

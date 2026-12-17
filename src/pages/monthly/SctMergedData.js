@@ -111,7 +111,7 @@ export async function loadSctMergedData(entries, month, year) {
   const reportIds = active.map(entry => entry.report.id)
   const centerIds = expected
   const empty = { sections: {}, centerCount: active.length, expectedCount: 6 }
-  if (!reportIds.length) return empty
+  // Section 03 can read source statistics even before report records are created.
   const cy = Number(year) >= 2400 ? Number(year) - 543 : Number(year)
   const dateStart = `${cy}-01-01`
   const dateEnd = `${cy + 1}-01-01`
@@ -148,10 +148,13 @@ export async function loadSctMergedData(entries, month, year) {
     saved: section02.length > 0,
   }
 
+  // SECTION03_CURRENT_REVIEW_V1
   // 03: sum per-center effective monthly stats after that center's manual overrides.
   // The DB monthly override supersedes daily totals for that center/month/type.
   const dailyMap = new Map()
+  const todayThai03 = new Date(Date.now()+7*3600000).toISOString().slice(0,10)
   for (const row of dailyStats) {
+    if (String(row.usage_date)>todayThai03) continue
     if (!INCIDENT_TYPES.includes(row.incident_type)) continue
     const mi = Number(String(row.usage_date).slice(5, 7)) - 1
     if (mi < 0 || mi > 11) continue
@@ -159,14 +162,15 @@ export async function loadSctMergedData(entries, month, year) {
     dailyMap.set(key, (dailyMap.get(key) || 0) + Number(row.event_count || 0))
   }
   for (const row of monthlyStats) {
+    if (String(row.month_start)>todayThai03) continue
     if (!INCIDENT_TYPES.includes(row.incident_type) || row.event_count == null) continue
     const mi = Number(String(row.month_start).slice(5, 7)) - 1
     if (mi < 0 || mi > 11) continue
     dailyMap.set(`${row.center_id}:${mi}:${row.incident_type}`, Number(row.event_count))
   }
-  const currentDate = new Date()
-  const completed = cy < currentDate.getFullYear() ? 12
-    : cy === currentDate.getFullYear() ? currentDate.getMonth() : 0
+  const currentYear03 = Number(todayThai03.slice(0,4))
+  const completed = Math.min(Number(month), cy < currentYear03 ? 12
+    : cy === currentYear03 ? Number(todayThai03.slice(5,7)) : 0)
   const section03Contents = contents(3)
   const section03Rows = INCIDENT_TYPES.map(key => {
     const values = Array.from({ length: 12 }, (_, mi) => {
@@ -196,6 +200,8 @@ export async function loadSctMergedData(entries, month, year) {
     return {key, values, total, utilized: utilized ?? total}
   })
   result.sections[3] = { rows: section03Rows, saved: dailyStats.length > 0 || monthlyStats.length > 0 || section03Contents.length > 0 }
+
+  if (!reportIds.length) return {...empty,sections:{3:result.sections[3]}}
 
   // 04: annual rows with null rather than fabricated zero when nobody reported.
   const annual4 = annualRows.filter(row => Number(row.content?.year) === cy && Array.isArray(row.content?.rows))
