@@ -67,10 +67,10 @@ function flex(c,names,images){
   const action={type:'uri',label:'เปิดเคส',uri:buildCctvCaseLink(c.id)}
   const tx=(value,extra={})=>({type:'text',text:String(value),wrap:true,...extra})
   const flags=lineFlags(c)
-  const brand=flags.length?{type:'box',layout:'horizontal',spacing:'xs',alignItems:'center',contents:[
-    tx('CCTV REQUESTS',{color:'#A5C9EE',size:'xxs',wrap:false,flex:0}),
-    ...flags.map(f=>({type:'box',layout:'vertical',flex:0,backgroundColor:f.background,borderColor:f.border,borderWidth:'1px',cornerRadius:'3px',paddingAll:'2px',contents:[tx(f.label,{size:'xxs',color:f.color,weight:'bold',wrap:false,align:'center'})]})),
-  ]}:tx('CCTV REQUESTS',{color:'#A5C9EE',size:'xs'})
+  // CCTV_LINE_BADGES_BELOW_TITLE_V1
+  const flagRow={type:'box',layout:'horizontal',spacing:'xs',alignItems:'center',contents:
+    flags.map(f=>({type:'box',layout:'vertical',flex:0,backgroundColor:f.background,borderColor:f.border,borderWidth:'1px',cornerRadius:'3px',paddingAll:'2px',contents:[tx(f.label,{size:'xxs',color:f.color,weight:'bold',wrap:false,align:'center'})]}))
+  }
   const body=rows(c,names).map(([k,v])=>({type:'box',layout:'horizontal',spacing:'sm',action,contents:[tx(k,{size:'xs',color:'#64748B',flex:4}),tx(k==='กล้อง'?v.replace(/\s+/g,' '):v,{size:'sm',color:'#172C45',flex:6,align:'end',...(k==='กล้อง'?{wrap:true,maxLines:2}:{})})]}))
   body.push({type:'separator',margin:'md'},tx('รายละเอียดเหตุการณ์',{size:'sm',weight:'bold',margin:'md',action}),tx(text(c.event_description,1500),{size:'sm',color:'#172C45',action}))
   if(images.length){
@@ -81,8 +81,8 @@ function flex(c,names,images){
     body.push(tx(`แตะภาพเพื่อดูภาพใหญ่ ไม่ต้องเข้าสู่ระบบ · ลิงก์ภาพมีอายุ ${IMAGE_LINK_DAYS} วัน`,{size:'xxs',color:'#64748B',margin:'md',action}))
   }
   return {type:'flex',altText:`ใบคำร้องขอดูภาพ ${text(c.case_reference||c.case_number,50)} · ${text(names[c.center_id],50)}`,contents:{type:'bubble',size:'mega',header:{type:'box',layout:'horizontal',backgroundColor:'#172C45',paddingAll:'16px',spacing:'md',action,contents:[
-    {type:'box',layout:'vertical',flex:flags.length?7:6,spacing:'xs',contents:[brand,tx('ใบคำร้องขอดูภาพ',{color:'#FFFFFF',weight:'bold',size:'sm'})]},
-    {type:'box',layout:'vertical',flex:flags.length?3:4,spacing:'xs',contents:headerRows(c,names).map(([k,v])=>tx(`${k} ${v}`,{size:'xs',color:'#FFFFFF',align:'end',weight:'bold'}))}
+    {type:'box',layout:'vertical',flex:6,spacing:'xs',contents:[tx('CCTV REQUESTS',{color:'#A5C9EE',size:'xs'}),tx('ใบคำร้องขอดูภาพ',{color:'#FFFFFF',weight:'bold',size:'sm'}),...(flags.length?[flagRow]:[])]},
+    {type:'box',layout:'vertical',flex:4,spacing:'xs',contents:headerRows(c,names).map(([k,v])=>tx(`${k} ${v}`,{size:'xs',color:'#FFFFFF',align:'end',weight:'bold'}))}
   ]},body:{type:'box',layout:'vertical',spacing:'sm',contents:body},footer:{type:'box',layout:'vertical',spacing:'sm',contents:[{type:'button',style:'primary',color:'#168B55',height:'sm',action:{...action,label:'เปิดเคสในระบบ'}},tx('เข้าสู่ระบบตามสิทธิ์ของบัญชี',{size:'xxs',color:'#64748B',align:'center',action})]}}}
 }
 
@@ -203,8 +203,11 @@ export default function CctvRequestLineShare({caseId,centerNames,onClose}){
     {!files.length&&<p className="cr-muted">ไม่มีไฟล์รูปภาพในเคสนี้</p>}
     <div className="cr-actions"><button type="button" className="cr-btn" disabled={sharing||!selected.length} onClick={()=>setSelected([])}>ล้างการเลือก</button></div>
     <h3>พรีวิวข้อความ LINE</h3>
-    <div className="cr-line-card"><header style={{display:'grid',gridTemplateColumns:lineFlags(record).length?'minmax(0,7fr) minmax(0,3fr)':'minmax(0,3fr) minmax(0,2fr)',alignItems:'start',gap:12}}>
-      <div style={{display:'flex',flexDirection:'column',gap:6,minWidth:0}}><div style={{display:'flex',alignItems:'center',flexWrap:'wrap',gap:4,minWidth:0}}><small style={{fontSize:lineFlags(record).length?10:undefined,whiteSpace:'nowrap'}}>CCTV REQUESTS</small>{lineFlags(record).map(f=><span key={f.key} style={{fontSize:10,lineHeight:1.2,fontWeight:700,color:f.color,background:f.background,border:`1px solid ${f.border}`,borderRadius:3,padding:'2px 3px',whiteSpace:'nowrap'}}>{f.label}</span>)}</div><strong style={{fontSize:14}}>ใบคำร้องขอดูภาพ</strong></div>
+    <div className="cr-line-card"><header style={{display:'grid',gridTemplateColumns:'minmax(0,3fr) minmax(0,2fr)',alignItems:'start',gap:12}}>
+      <div style={{display:'flex',flexDirection:'column',gap:6,minWidth:0}}>
+        <small>CCTV REQUESTS</small><strong style={{fontSize:14}}>ใบคำร้องขอดูภาพ</strong>
+        {lineFlags(record).length>0&&<div style={{display:'flex',alignItems:'center',flexWrap:'wrap',gap:4,minWidth:0}}>{lineFlags(record).map(f=><span key={f.key} style={{fontSize:10,lineHeight:1.2,fontWeight:700,color:f.color,background:f.background,border:`1px solid ${f.border}`,borderRadius:3,padding:'2px 3px',whiteSpace:'nowrap'}}>{f.label}</span>)}</div>}
+      </div>
       <div style={{display:'flex',flexDirection:'column',gap:6,textAlign:'right',minWidth:0,fontSize:12,overflowWrap:'anywhere'}}>{headerRows(record,centerNames).map(([k,v])=><strong key={k}>{k} {v}</strong>)}</div>
     </header><div className="cr-line-card-body">
     {rows(record,centerNames).map(([k,v])=><div className="cr-line-kv" key={k}><span>{k}</span><b title={k==='กล้อง'?v:undefined} style={k==='กล้อง'?{display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical',minWidth:0,whiteSpace:'normal',overflow:'hidden',overflowWrap:'anywhere',textOverflow:'ellipsis',cursor:'help'}:undefined}>{v}</b></div>)}<hr/><b>รายละเอียดเหตุการณ์</b><p>{text(record.event_description,1500)}</p>
