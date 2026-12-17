@@ -8,6 +8,7 @@ import {supabase} from '../../lib/supabase'
 import { buildCctvCaseLink } from '../../lib/cctvCaseLink'
 // CCTV_LINE_DEEP_LINK_V1
 // CCTV_LINE_CARD_LAYOUT_V2
+// CCTV_LINE_SIGNED_IMAGE_VIEW_V1
 const SOURCE='cctv-request-assets'
 const PREVIEW='cctv-request-line-previews'
 const IMAGE_LINK_DAYS=365
@@ -30,21 +31,27 @@ const rows=(c,names)=>[
  ['ที่มา',c.alarm_source],['IP กล้อง',c.camera_ip],['กล้อง',c.camera_name],
 ].map(([k,v])=>[k,k==='กล้อง'?(String(v??'').trim()||'-'):text(v,200)])
 
-async function jpegPreview(blob){
+async function jpegPreview(blob,maxSide=1024){
   const source=URL.createObjectURL(blob)
   try{
     const img=new Image()
     img.src=source
     await img.decode()
-    const scale=Math.min(1,1024/Math.max(img.naturalWidth,img.naturalHeight))
+    const longest=Math.max(img.naturalWidth,img.naturalHeight)
+    const scale=Math.min(1,maxSide/longest)
     if(!Number.isFinite(scale)||!img.naturalWidth||!img.naturalHeight)throw new Error('ไม่สามารถอ่านภาพ')
     const canvas=document.createElement('canvas')
     canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale))
     const ctx=canvas.getContext('2d');ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height)
     ctx.drawImage(img,0,0,canvas.width,canvas.height)
-    const output=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.86))
-    if(!output||output.size>2*1024*1024)throw new Error('สร้างภาพสำหรับ LINE ไม่สำเร็จ')
-    return {blob:output,ratio:`${canvas.width}:${canvas.height}`}
+    // Preserve the existing 2 MiB limit. Compress more only if necessary.
+    let output=null
+    for(const quality of [0.86,0.76,0.66,0.56,0.46]){
+      output=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',quality))
+      if(output&&output.size>0&&output.size<=2*1024*1024)break
+    }
+    if(!output||!output.size||output.size>2*1024*1024)throw new Error('สร้างภาพสำหรับ LINE ไม่สำเร็จ')
+    return {blob:output,ratio:`${canvas.width}:${canvas.height}`,canEnlarge:longest>1024}
   }finally{URL.revokeObjectURL(source)}
 }
 function flex(c,names,images){
@@ -55,9 +62,9 @@ function flex(c,names,images){
   if(images.length){
     body.push({type:'separator',margin:'md'},tx('ภาพประกอบเหตุการณ์',{size:'sm',weight:'bold',margin:'md',action}))
     for(let i=0;i<images.length;i+=2){
-      body.push({type:'box',layout:'horizontal',spacing:'sm',margin:'sm',contents:images.slice(i,i+2).map(p=>({type:'image',url:p.url,size:'full',aspectRatio:'4:3',aspectMode:'cover',backgroundColor:'#E5E7EB',flex:1,action:{type:'uri',label:'ดูภาพใหญ่',uri:buildCctvCaseLink(c.id,p.id)}}))})
+      body.push({type:'box',layout:'horizontal',spacing:'sm',margin:'sm',contents:images.slice(i,i+2).map(p=>({type:'image',url:p.url,size:'full',aspectRatio:'4:3',aspectMode:'cover',backgroundColor:'#E5E7EB',flex:1,action:{type:'uri',label:'ดูภาพใหญ่',uri:p.viewUrl}}))})
     }
-    body.push(tx(`แตะภาพเพื่อดูภาพใหญ่ในระบบ · ภาพพรีวิวมีอายุ ${IMAGE_LINK_DAYS} วัน`,{size:'xxs',color:'#64748B',margin:'md',action}))
+    body.push(tx(`แตะภาพเพื่อดูภาพใหญ่ ไม่ต้องเข้าสู่ระบบ · ลิงก์ภาพมีอายุ ${IMAGE_LINK_DAYS} วัน`,{size:'xxs',color:'#64748B',margin:'md',action}))
   }
   return {type:'flex',altText:`ใบคำร้องขอดูภาพ ${text(c.case_reference||c.case_number,50)} · ${text(names[c.center_id],50)}`,contents:{type:'bubble',size:'mega',header:{type:'box',layout:'horizontal',backgroundColor:'#172C45',paddingAll:'16px',spacing:'md',action,contents:[
     {type:'box',layout:'vertical',flex:6,spacing:'xs',contents:[tx('CCTV REQUESTS',{color:'#A5C9EE',size:'xs'}),tx('ใบคำร้องขอดูภาพ',{color:'#FFFFFF',weight:'bold',size:'sm'})]},
@@ -126,16 +133,32 @@ export default function CctvRequestLineShare({caseId,centerNames,onClose}){
       const {data:current,error:fe}=await supabase.from('cctv_request_files').select('id,storage_path,file_type').eq('case_id',caseId).in('id',selected)
       if(fe)throw fe
       if(current.length!==selected.length||selected.some(id=>!current.some(f=>f.id===id&&f.storage_path===files.find(x=>x.id===id)?.storage_path)))throw new Error('หลักฐานเปลี่ยนแล้ว กรุณาเปิดหน้าต่างแชร์ใหม่')
-      for(const id of selected){
+      // Both URLs are signed copies in the existing private LINE preview bucket.
+      // Never issue an anonymous link to the original evidence bucket.
+      const publishSharedJpeg=async(id,blob)=>{
         const path=`${user.id}/${caseId}/${id}/${crypto.randomUUID()}.jpg`
-        const {error:up}=await supabase.storage.from(PREVIEW).upload(path,previews[id].blob,{contentType:'image/jpeg',cacheControl:'3600',upsert:false})
+        const {error:up}=await supabase.storage.from(PREVIEW).upload(path,blob,{contentType:'image/jpeg',cacheControl:'3600',upsert:false})
         if(up)throw up
         paths.push(path)
         const {data,error:se}=await supabase.storage.from(PREVIEW).createSignedUrl(path,IMAGE_LINK_DAYS*86400)
         if(se)throw se
         const url=data?.signedUrl
         if(!url||new URL(url).protocol!=='https:'||url.length>2000)throw new Error('LINE ต้องใช้ HTTPS URL ที่เข้าถึงได้จากภายนอก')
-        images.push({url,id})
+        return url
+      }
+      for(const id of selected){
+        const preview=previews[id]
+        const url=await publishSharedJpeg(id,preview.blob)
+        let viewUrl=url
+        if(preview.canEnlarge){
+          const file=current.find(f=>f.id===id)
+          const {data:original,error:readError}=await supabase.storage.from(SOURCE).download(file.storage_path)
+          if(readError||!original)throw new Error('อ่านภาพสำหรับเปิดดูขนาดใหญ่ไม่สำเร็จ')
+          // LINE Flex itself stays at 1024 px; the opened image is at most 2048 px.
+          const large=await jpegPreview(original,2048)
+          viewUrl=await publishSharedJpeg(id,large.blob)
+        }
+        images.push({url,viewUrl,id})
       }
     }
     pickerStarted=true
@@ -165,11 +188,11 @@ export default function CctvRequestLineShare({caseId,centerNames,onClose}){
       <div style={{display:'flex',flexDirection:'column',gap:6,textAlign:'right',minWidth:0,fontSize:12,overflowWrap:'anywhere'}}>{headerRows(record,centerNames).map(([k,v])=><strong key={k}>{k} {v}</strong>)}</div>
     </header><div className="cr-line-card-body">
     {rows(record,centerNames).map(([k,v])=><div className="cr-line-kv" key={k}><span>{k}</span><b title={k==='กล้อง'?v:undefined} style={k==='กล้อง'?{display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical',minWidth:0,whiteSpace:'normal',overflow:'hidden',overflowWrap:'anywhere',textOverflow:'ellipsis',cursor:'help'}:undefined}>{v}</b></div>)}<hr/><b>รายละเอียดเหตุการณ์</b><p>{text(record.event_description,1500)}</p>
-    {selected.length>0&&<><b>ภาพประกอบเหตุการณ์</b><div className="cr-line-preview-images">{selected.map(id=>previews[id]?.url?<img key={id} src={previews[id].url} alt="ภาพที่เลือก"/>:<div key={id} className="cr-line-placeholder">กำลังโหลด / เปิดไม่ได้</div>)}</div><small>แตะภาพเพื่อดูภาพใหญ่ในระบบ · ภาพพรีวิวมีอายุ {IMAGE_LINK_DAYS} วัน</small></>}
+    {selected.length>0&&<><b>ภาพประกอบเหตุการณ์</b><div className="cr-line-preview-images">{selected.map(id=>previews[id]?.url?<img key={id} src={previews[id].url} alt="ภาพที่เลือก"/>:<div key={id} className="cr-line-placeholder">กำลังโหลด / เปิดไม่ได้</div>)}</div><small>แตะภาพเพื่อดูภาพใหญ่ ไม่ต้องเข้าสู่ระบบ · ลิงก์ภาพมีอายุ {IMAGE_LINK_DAYS} วัน</small></>}
     <div style={{background:'#168b55',color:'#fff',textAlign:'center',padding:'10px',borderRadius:8,marginTop:12,fontWeight:700}}>เปิดเคสในระบบ</div>
     <small style={{display:'block',textAlign:'center',marginTop:5}}>เข้าสู่ระบบตามสิทธิ์ของบัญชี</small>
     </div></div>
-    {!!selected.length&&<p className="cr-muted" style={{margin:'8px 0',fontSize:12}}>เมื่อแชร์ ผู้ที่มีลิงก์จะเปิดดูภาพได้ {IMAGE_LINK_DAYS} วัน · โปรดตรวจภาพและแชร์เฉพาะกลุ่มที่ได้รับอนุญาต</p>}
+    {!!selected.length&&<p className="cr-muted" style={{margin:'8px 0',fontSize:12}}>เมื่อแชร์ ผู้ที่มีลิงก์จะเปิดดูภาพที่เลือกได้โดยไม่ต้องเข้าสู่ระบบ {IMAGE_LINK_DAYS} วัน · ภาพเปิดดูสูงสุด 2,048 พิกเซล · โปรดตรวจภาพและแชร์เฉพาะกลุ่มที่ได้รับอนุญาต</p>}
    </>}
   </div>
   <div className="cr-evidence-footer"><button type="button" className="cr-btn cr-line-button" disabled={!record||loading||sharing||selected.some(id=>!previews[id]?.blob)} onClick={share}><Share2 size={16}/>{sharing?'กำลังจัดเตรียม LINE...':selected.length?`แชร์ LINE พร้อม ${selected.length} ภาพ`:'แชร์ LINE เฉพาะข้อความ'}</button></div>
