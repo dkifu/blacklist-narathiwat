@@ -244,7 +244,7 @@ body.tcc-preview-incomplete .preview::before {
 
         <button type="button" class="primary" id="btnLprPull" style="display:none" disabled>
           <svg class="i"><use href="#icon-download"/></svg>
-          <span id="btnLprPullText">ดึงข้อมูล LPR</span>
+          <span id="btnLprPullText">ดึงข้อมูลอัตโนมัติ</span>
         </button>
 
         <button type="button" class="primary" id="btnSave" disabled>
@@ -759,7 +759,7 @@ function tccGate(saved){
   $('btnDbLoad').disabled=TCC_CENTRAL_DAILY || tccBusy;
   $('btnLprPull').style.display=TCC_LPR_PULL_ALLOWED?'':'none';
   $('btnLprPull').disabled=!TCC_LPR_PULL_ALLOWED || tccBusy;
-  if(!tccBusy) $('btnLprPullText').textContent='ดึงข้อมูล LPR';
+  if(!tccBusy) $('btnLprPullText').textContent='ดึงข้อมูลอัตโนมัติ';
 }
 function tccRecordIdentity(){ return S.reportDate+'|'+S.dataDate; }
 function tccPayload(){
@@ -808,8 +808,8 @@ function tccRequest(kind, options={}){
   $('form').inert=true; // prevent edits while RPC loads/saves
   tccGate(false);
   if(kind==='pull-lpr'){
-    $('btnLprPullText').textContent='กำลังดึง LPR...';
-    say('กำลังดึงสถิติ LPR ของวันที่ '+S.dataDate+' (00.00–24.00 น.)');
+    $('btnLprPullText').textContent='กำลังดึงรถและใบหน้า...';
+    say('กำลังดึงสถิติรถและใบหน้าของวันที่ '+S.dataDate+' (00.00–24.00 น.)');
     const pending=tccRequests.get(requestId);
     pending.deadline=setTimeout(()=>{
       if(!tccRequests.has(requestId)) return;
@@ -817,8 +817,8 @@ function tccRequest(kind, options={}){
       tccBusy=false;
       $('form').inert=false;
       tccGate(tccRecordIdentity()===pending.key && pending.imageReady);
-      say('หมดเวลารอ LPR ตัวเลขเดิมไม่เปลี่ยน กรุณาลองใหม่');
-    },135000);
+      say('หมดเวลารอดึงข้อมูล ตัวเลขเดิมไม่เปลี่ยน กรุณาลองใหม่');
+    },495000);
   }
   window.parent.postMessage({
     source:'tcc-dashboard',kind,requestId,
@@ -851,16 +851,64 @@ function tccLprPreview(job, req){
     throw Error('ยอดรวม LPR ไม่ผ่านการตรวจสอบ');
   const fmtCount=n=>n.toLocaleString('th-TH');
   const message=[
-    'วันที่สถิติ '+req.dataDate+' เวลา 00.00–24.00 น.',
-    'กล้องที่เปิดนำมานับ '+fmtCount(meta.camera_count)+' ตัว',
+    'LPR: กล้องที่เปิดนำมานับ '+fmtCount(meta.camera_count)+' ตัว',
     'รถขาเข้า '+fmtCount(vin)+' / ขาออก '+fmtCount(vout)+' คัน',
     'ป้าย 3 จังหวัด ขาเข้า '+fmtCount(pin)+' / ขาออก '+fmtCount(pout)+' คัน',
-    'รายการจากกล้องที่ไม่อยู่ในกลุ่มนำมานับ '+fmtCount(meta.excluded_records),
-    '',
-    'นำผลนี้มาแทนเฉพาะตัวเลขรถและป้ายทะเบียน 18 ช่องหรือไม่?',
-    'ตัวเลขใบหน้า สถานะกล้อง และแจ้งเตือนเดิมจะไม่เปลี่ยน และยังไม่บันทึกลงฐานข้อมูล'
+    'รายการจากกล้องที่ไม่อยู่ในกลุ่มนำมานับ '+fmtCount(meta.excluded_records)
   ].join('\n');
   return {next,message};
+}
+// TCC_LPR_FACE_AUTO_V2: validate exactly the two Face fields and metadata.
+function tccFacePreview(job, req){
+  if(!job || job.report_date!==req.reportDate || job.data_date!==req.dataDate ||
+     !['succeeded','partial'].includes(job.status))
+    throw Error('ผล Face ไม่ตรงกับวันที่หรือสถานะรายงาน');
+  const r=job.result, m=r?.meta;
+  const valid=n=>Number.isSafeInteger(n) && n>=0;
+  if(!valid(r?.face_in) || r.face_in>999999999 ||
+     !valid(r?.face_out) || r.face_out>999999999 ||
+     r.face_total!==r.face_in+r.face_out ||
+     !valid(m?.expected_channels) || m.expected_channels<1 ||
+     !valid(m?.completed_channels) || m.completed_channels<1 ||
+     !valid(m?.missing_channels) ||
+     m.completed_channels+m.missing_channels!==m.expected_channels ||
+     m.complete!==(m.missing_channels===0) ||
+     (job.status==='succeeded')!==m.complete)
+    throw Error('ยอดหรือสถานะข้อมูลใบหน้าไม่ผ่านการตรวจสอบ');
+  const partial=job.status==='partial';
+  const fmt=n=>n.toLocaleString('th-TH');
+  const lines=[
+    'Face: สำเร็จ '+fmt(m.completed_channels)+'/'+fmt(m.expected_channels)+' Channel',
+    'ใบหน้าขาเข้า '+fmt(r.face_in)+' / ขาออก '+fmt(r.face_out)+' ครั้ง'
+  ];
+  if(partial) lines.push(
+    'คำเตือน: ดึงใบหน้าไม่ครบ '+fmt(m.missing_channels)+' Channel',
+    'ยอดนี้เป็นข้อมูลบางส่วน ไม่ใช่ยอดสมบูรณ์ กรุณาตรวจสอบหรือแก้ไขก่อนบันทึก'
+  );
+  return {next:{face:{in:r.face_in,out:r.face_out}},message:lines.join('\n'),partial};
+}
+function tccStatisticsPreview(record,req){
+  const next={}, messages=['วันที่สถิติ '+req.dataDate+' เวลา 00.00–24.00 น.'], warnings=[];
+  for(const [kind,fn,label] of [
+    ['lpr',tccLprPreview,'LPR'],
+    ['face',tccFacePreview,'Face']
+  ]){
+    try{
+      if(!record?.[kind]?.job) throw Error(record?.[kind]?.error||'ไม่พบผลลัพธ์');
+      const p=fn(record[kind].job,req);
+      Object.assign(next,p.next);
+      messages.push('',p.message);
+      if(p.partial) warnings.push('ข้อมูลใบหน้าไม่ครบ');
+    }catch(e){
+      messages.push('',label+': '+e.message+' (เก็บตัวเลขเดิมไว้)');
+      warnings.push(label+' ไม่สำเร็จ');
+    }
+  }
+  if(!Object.keys(next).length) throw Error(messages.join('\n'));
+  messages.push('', 'ยืนยันนำเฉพาะผลที่แสดงมาแทนตัวเลขเดิมหรือไม่?',
+    'หาก Face ไม่ครบ การยืนยันจะใช้เฉพาะยอดบางส่วนที่ดึงได้',
+    'สถานะกล้องและแจ้งเตือนจะไม่เปลี่ยน และยังไม่บันทึกลงฐานข้อมูล');
+  return {next,message:messages.join('\n'),warnings};
 }
 function tccPostDate(){
   if(window.parent!==window) window.parent.postMessage({
@@ -879,22 +927,24 @@ window.addEventListener('message',event=>{
   $('form').inert=false;
   if(req.kind==='pull-lpr'){
     if(tccRecordIdentity()!==req.key){
-      tccGate(false); say('วันที่รายงานเปลี่ยนไป จึงไม่นำข้อมูล LPR มาใช้'); return;
+      tccGate(false); say('วันที่รายงานเปลี่ยนไป จึงไม่นำข้อมูลอัตโนมัติมาใช้'); return;
     }
     if(!d.ok){
-      tccGate(req.imageReady); say(d.error||'ดึงข้อมูล LPR ไม่สำเร็จ'); return;
+      tccGate(req.imageReady); say(d.error||'ดึงข้อมูลอัตโนมัติไม่สำเร็จ'); return;
     }
     let preview;
-    try{ preview=tccLprPreview(d.record,req); }
+    try{ preview=tccStatisticsPreview(d.record,req); }
     catch(e){ tccGate(req.imageReady); say(e.message); return; }
     if(!window.confirm(preview.message)){
-      tccGate(req.imageReady); say('ยกเลิกการนำข้อมูล LPR มาใช้'); return;
+      tccGate(req.imageReady); say('ยกเลิกการนำข้อมูลอัตโนมัติมาใช้'); return;
     }
     for(const [group,values] of Object.entries(preview.next)) S[group]=values;
     tccAutoDirty=true;
     document.body.classList.remove('tcc-auto-empty');
     buildForm(); render(); saveDraft(); tccGate(false);
-    say('เติมข้อมูล LPR แล้ว ตรวจสอบหรือแก้ไขตัวเลขและกดบันทึกข้อมูล');
+    say('เติมข้อมูลที่ดึงสำเร็จแล้ว'+
+      (preview.warnings.length?' · คำเตือน: '+preview.warnings.join(', '):'')+
+      ' กรุณาตรวจสอบหรือแก้ไขตัวเลขก่อนกดบันทึกข้อมูล');
     return;
   }
   if(!d.ok){ tccGate(false); say(d.error||'ดำเนินการไม่สำเร็จ'); return; }

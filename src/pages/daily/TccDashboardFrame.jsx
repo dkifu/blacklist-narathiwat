@@ -26,13 +26,15 @@ const validDate = value => {
   )
 }
 
-// TCC_LPR_AUTO_V1: fetch an aggregate-only job through the existing host.
-async function pullTccLpr(centerId, reportDate, dataDate, isCurrent) {
+// TCC_LPR_FACE_AUTO_V2: independent read-only aggregate jobs.
+async function pullTccStatistics(kind, centerId, reportDate, dataDate, isCurrent) {
+  const isFace = kind === 'face'
+  const label = isFace ? 'Face' : 'LPR'
   if (Date.parse(reportDate + 'T00:00:00Z') - Date.parse(dataDate + 'T00:00:00Z') !== 86400000) {
     throw new Error('วันที่สถิติต้องเป็นหนึ่งวันก่อนวันที่รายงาน')
   }
   const controller = new AbortController()
-  const deadline = setTimeout(() => controller.abort(), 120000)
+  const deadline = setTimeout(() => controller.abort(), isFace ? 480000 : 120000)
   const ensureCurrent = () => {
     if (controller.signal.aborted || !isCurrent()) {
       throw new Error('หมดเวลารอหรือปิดหน้ารายงานแล้ว กรุณาลองดึงข้อมูลใหม่')
@@ -40,43 +42,46 @@ async function pullTccLpr(centerId, reportDate, dataDate, isCurrent) {
   }
   try {
     ensureCurrent()
-    const { data: request, error: requestError } = await supabase.rpc('tcc_lpr_request', {
+    const { data: request, error: requestError } = await supabase.rpc(isFace ? 'tcc_face_request' : 'tcc_lpr_request', {
       p_center_id: centerId, p_report_date: reportDate
     }).abortSignal(controller.signal)
     if (requestError) throw requestError
     const jobId = request?.job_id
-    if (typeof jobId !== 'string' || !jobId) throw new Error('ไม่พบรหัสคำขอ LPR')
+    if (typeof jobId !== 'string' || !jobId) throw new Error('ไม่พบรหัสคำขอ ' + label)
     while (true) {
       ensureCurrent()
-      const { data: job, error } = await supabase.rpc('tcc_lpr_job_status', {
+      const { data: job, error } = await supabase.rpc(isFace ? 'tcc_face_job_status' : 'tcc_lpr_job_status', {
         p_job_id: jobId
       }).abortSignal(controller.signal)
       if (error) throw error
       ensureCurrent()
-      if (!job || job.job_id !== jobId) throw new Error('ผลคำขอ LPR ไม่ถูกต้อง')
-      if (job.status === 'failed') throw new Error(job.error || 'ดึงข้อมูล LPR ไม่สำเร็จ')
-      if (job.status === 'succeeded') {
+      if (!job || job.job_id !== jobId) throw new Error('ผลคำขอ ' + label + ' ไม่ถูกต้อง')
+      if (job.status === 'failed') throw new Error(job.error || 'ดึงข้อมูล ' + label + ' ไม่สำเร็จ')
+      if (job.status === 'succeeded' || (isFace && job.status === 'partial')) {
         if (Number(job.center_id) !== centerId ||
             job.report_date !== reportDate || job.data_date !== dataDate ||
             !job.result || typeof job.result !== 'object') {
-          throw new Error('ข้อมูล LPR ไม่ตรงกับศูนย์หรือวันที่รายงาน')
+          throw new Error('ข้อมูล ' + label + ' ไม่ตรงกับศูนย์หรือวันที่รายงาน')
         }
         return job
       }
       if (!['pending', 'running'].includes(job.status)) {
-        throw new Error('สถานะคำขอ LPR ไม่ถูกต้อง')
+        throw new Error('สถานะคำขอ ' + label + ' ไม่ถูกต้อง')
       }
       await new Promise(resolve => setTimeout(resolve, 1500))
     }
   } catch (err) {
-    if (controller.signal.aborted) throw new Error('หมดเวลารอ LPR กรุณาลองดึงข้อมูลใหม่')
+    if (controller.signal.aborted) throw new Error('หมดเวลารอ ' + label + ' กรุณาลองดึงข้อมูลใหม่')
     const messages = {
       'No enabled LPR cameras': 'ยังไม่ได้เปิดนำมานับกล้อง LPR',
       'No LPR records for selected cameras': 'ไม่พบข้อมูลรถในวันที่เลือก จึงไม่แก้ไขตัวเลขเดิม',
       'Collector timeout': 'Collector ไม่ตอบสนอง กรุณาลองใหม่',
-      'LPR source unavailable': 'เชื่อมต่อ LPR Server ไม่สำเร็จ'
+      'LPR source unavailable': 'เชื่อมต่อ LPR Server ไม่สำเร็จ',
+      'No enabled Face cameras': 'ยังไม่ได้เปิดนำมานับกล้องใบหน้า',
+      'All channel searches failed': 'ไม่สามารถดึงข้อมูลใบหน้าจากทุก Channel',
+      'Face collection failed': 'ดึงข้อมูลใบหน้าไม่สำเร็จ'
     }
-    throw new Error(messages[err?.message] || err?.message || 'ดึงข้อมูล LPR ไม่สำเร็จ')
+    throw new Error(messages[err?.message] || err?.message || 'ดึงข้อมูล ' + label + ' ไม่สำเร็จ')
   } finally {
     clearTimeout(deadline)
     controller.abort()
@@ -325,12 +330,17 @@ export default function TccDashboardFrame({ profile }) {
         let vssSnapshot = null
 
         if (msg.kind === 'pull-lpr') {
-          const job = await pullTccLpr(
-            Number(centerId), msg.reportDate, msg.dataDate,
-            () => event.source === frameRef.current?.contentWindow
+          const isCurrent = () => event.source === frameRef.current?.contentWindow
+          const jobs = await Promise.allSettled(
+            ['lpr', 'face'].map(kind => pullTccStatistics(
+              kind, Number(centerId), msg.reportDate, msg.dataDate, isCurrent
+            ))
           )
-          if (event.source !== frameRef.current?.contentWindow) return
-          result = { data: job, error: null }
+          if (!isCurrent()) return
+          const unwrap = item => item.status === 'fulfilled'
+            ? { job: item.value, error: null }
+            : { job: null, error: item.reason?.message || 'ดึงข้อมูลไม่สำเร็จ' }
+          result = { data: { lpr: unwrap(jobs[0]), face: unwrap(jobs[1]) }, error: null }
         } else if (msg.kind === 'load-report') {
           const [savedReport, pingResult, vssResult] = await Promise.all([
             supabase.rpc('tcc_daily_get', {
