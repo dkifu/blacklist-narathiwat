@@ -1,3 +1,4 @@
+import VssMapping from './VssMapping'
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 
@@ -698,7 +699,7 @@ function Settings({ profile }) {
           <h2>ตั้งค่าระบบ</h2>
 
           <p>
-            จัดการหน่วยงานและผู้ขอเพิ่มรถเข้าสู่ระบบ
+            {activeTab === 'vssMapping' ? 'ตั้งค่าแหล่งข้อมูลอัตโนมัติของแต่ละศูนย์' : 'จัดการหน่วยงานและผู้ขอเพิ่มรถเข้าสู่ระบบ'}
           </p>
         </div>
 
@@ -750,8 +751,11 @@ function Settings({ profile }) {
           ผู้ขอเพิ่มเข้าระบบ
         </button>
 
+        {isAdmin && profile?.active === true && <button type="button" className={activeTab === 'vssMapping' ? 'settings-tab active' : 'settings-tab'} onClick={() => setActiveTab('vssMapping')}>แหล่งข้อมูลและ Mapping</button>}
       </div>
 
+
+      {activeTab === 'vssMapping' && isAdmin && profile?.active === true && <VssMapping profile={profile} />}
 
       {/* =================================
           AGENCIES
