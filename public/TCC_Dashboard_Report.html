@@ -242,6 +242,11 @@ body.tcc-preview-incomplete .preview::before {
           โหลดข้อมูลย้อนหลัง
         </button>
 
+        <button type="button" class="primary" id="btnLprPull" style="display:none" disabled>
+          <svg class="i"><use href="#icon-download"/></svg>
+          <span id="btnLprPullText">ดึงข้อมูล LPR</span>
+        </button>
+
         <button type="button" class="primary" id="btnSave" disabled>
           <svg class="i"><use href="#icon-download"/></svg>
           บันทึกเป็นรูป PNG
@@ -678,6 +683,10 @@ const $=id=>document.getElementById(id);
 // TCC_CENTRAL_DAILY_PATCH_20261105: ศชต. เป็นหน้าจัดทำภาพแบบอ่านอย่างเดียว
 const TCC_CENTRAL_DAILY = new URLSearchParams(window.location.search)
   .get('tcc_central') === '1';
+// This is evaluated before tccGate(), unlike the history constant below.
+const TCC_LPR_PULL_ALLOWED = !TCC_CENTRAL_DAILY &&
+  new URLSearchParams(window.location.search).get('tcc_preview') !== '1' &&
+  window.parent !== window;
 let tccCentralLoaded = false;
 let tccCentralStatus = null;
 // TCC_CENTRAL_EDITOR_V9_20261105
@@ -748,6 +757,9 @@ function tccGate(saved){
   $('btnCopy').title=TCC_CENTRAL_DAILY && !allowImage ? lockReason : '';
   $('btnDbSave').disabled=TCC_CENTRAL_DAILY || tccBusy;
   $('btnDbLoad').disabled=TCC_CENTRAL_DAILY || tccBusy;
+  $('btnLprPull').style.display=TCC_LPR_PULL_ALLOWED?'':'none';
+  $('btnLprPull').disabled=!TCC_LPR_PULL_ALLOWED || tccBusy;
+  if(!tccBusy) $('btnLprPullText').textContent='ดึงข้อมูล LPR';
 }
 function tccRecordIdentity(){ return S.reportDate+'|'+S.dataDate; }
 function tccPayload(){
@@ -779,25 +791,76 @@ function tccPayload(){
 function tccRequest(kind, options={}){
   if(TCC_CENTRAL_DAILY){ say('ศชต. ดูยอดรวมอย่างเดียว ไม่บันทึกทับฐานข้อมูล'); return; }
   if(tccBusy) return;
+  if(kind==='pull-lpr'&&!TCC_LPR_PULL_ALLOWED) return;
   if(window.parent===window){ say('กรุณาเปิดหน้านี้ผ่านระบบรายงานประจำวัน'); return; }
   let payload=null;
   try {
     if(kind==='save-report') payload=tccPayload();
-    else if(!options.auto && !window.confirm('โหลดข้อมูลที่บันทึกจากฐานข้อมูลมาแทนค่าที่กำลังกรอกอยู่หรือไม่?')) return;
+    else if(kind==='load-report' && !options.auto && !window.confirm('โหลดข้อมูลที่บันทึกจากฐานข้อมูลมาแทนค่าที่กำลังกรอกอยู่หรือไม่?')) return;
   } catch(e){ say(e.message); return; }
   const requestId=++tccSequence;
   tccRequests.set(requestId,{
     kind, reportDate:S.reportDate,dataDate:S.dataDate,
-    key:tccRecordIdentity(),signature:payload?JSON.stringify(payload):'',auto:Boolean(options.auto)
+    key:tccRecordIdentity(),signature:payload?JSON.stringify(payload):'',auto:Boolean(options.auto),
+    imageReady:!$('btnSave').disabled
   });
   tccBusy=true;
   $('form').inert=true; // prevent edits while RPC loads/saves
   tccGate(false);
+  if(kind==='pull-lpr'){
+    $('btnLprPullText').textContent='กำลังดึง LPR...';
+    say('กำลังดึงสถิติ LPR ของวันที่ '+S.dataDate+' (00.00–24.00 น.)');
+    const pending=tccRequests.get(requestId);
+    pending.deadline=setTimeout(()=>{
+      if(!tccRequests.has(requestId)) return;
+      tccRequests.delete(requestId);
+      tccBusy=false;
+      $('form').inert=false;
+      tccGate(tccRecordIdentity()===pending.key && pending.imageReady);
+      say('หมดเวลารอ LPR ตัวเลขเดิมไม่เปลี่ยน กรุณาลองใหม่');
+    },135000);
+  }
   window.parent.postMessage({
     source:'tcc-dashboard',kind,requestId,
     reportDate:S.reportDate,dataDate:S.dataDate,
     revision:tccRevision,payload
   },window.location.origin);
+}
+// Validate only the four LPR groups. Never import arbitrary fields into S.
+function tccLprPreview(job, req){
+  if(!job || job.report_date!==req.reportDate || job.data_date!==req.dataDate)
+    throw Error('วันที่สถิติ LPR ไม่ตรงกับรายงาน');
+  const result=job.result;
+  const next={};
+  for(const group of ['vin','vout','pin','pout']){
+    next[group]={};
+    for(const key of tccFields[group]){
+      const n=result?.[group]?.[key];
+      if(!Number.isSafeInteger(n) || n<0 || n>999999999)
+        throw Error('ข้อมูล LPR ไม่ครบหรือไม่ถูกต้อง: '+group+'.'+key);
+      next[group][key]=n;
+    }
+  }
+  const sum=group=>Object.values(next[group]).reduce((a,b)=>a+b,0);
+  const vin=sum('vin'), vout=sum('vout'), pin=sum('pin'), pout=sum('pout');
+  const meta=result?.meta;
+  if(!Number.isSafeInteger(meta?.camera_count) || meta.camera_count<1 ||
+     !Number.isSafeInteger(meta?.excluded_records) || meta.excluded_records<0 ||
+     meta?.included_records!==vin+vout || vin+vout===0 ||
+     pin>vin || pout>vout)
+    throw Error('ยอดรวม LPR ไม่ผ่านการตรวจสอบ');
+  const fmtCount=n=>n.toLocaleString('th-TH');
+  const message=[
+    'วันที่สถิติ '+req.dataDate+' เวลา 00.00–24.00 น.',
+    'กล้องที่เปิดนำมานับ '+fmtCount(meta.camera_count)+' ตัว',
+    'รถขาเข้า '+fmtCount(vin)+' / ขาออก '+fmtCount(vout)+' คัน',
+    'ป้าย 3 จังหวัด ขาเข้า '+fmtCount(pin)+' / ขาออก '+fmtCount(pout)+' คัน',
+    'รายการจากกล้องที่ไม่อยู่ในกลุ่มนำมานับ '+fmtCount(meta.excluded_records),
+    '',
+    'นำผลนี้มาแทนเฉพาะตัวเลขรถและป้ายทะเบียน 18 ช่องหรือไม่?',
+    'ตัวเลขใบหน้า สถานะกล้อง และแจ้งเตือนเดิมจะไม่เปลี่ยน และยังไม่บันทึกลงฐานข้อมูล'
+  ].join('\n');
+  return {next,message};
 }
 function tccPostDate(){
   if(window.parent!==window) window.parent.postMessage({
@@ -811,8 +874,29 @@ window.addEventListener('message',event=>{
   const req=tccRequests.get(d.requestId);
   if(!req) return;
   tccRequests.delete(d.requestId);
+  clearTimeout(req.deadline);
   tccBusy=false;
   $('form').inert=false;
+  if(req.kind==='pull-lpr'){
+    if(tccRecordIdentity()!==req.key){
+      tccGate(false); say('วันที่รายงานเปลี่ยนไป จึงไม่นำข้อมูล LPR มาใช้'); return;
+    }
+    if(!d.ok){
+      tccGate(req.imageReady); say(d.error||'ดึงข้อมูล LPR ไม่สำเร็จ'); return;
+    }
+    let preview;
+    try{ preview=tccLprPreview(d.record,req); }
+    catch(e){ tccGate(req.imageReady); say(e.message); return; }
+    if(!window.confirm(preview.message)){
+      tccGate(req.imageReady); say('ยกเลิกการนำข้อมูล LPR มาใช้'); return;
+    }
+    for(const [group,values] of Object.entries(preview.next)) S[group]=values;
+    tccAutoDirty=true;
+    document.body.classList.remove('tcc-auto-empty');
+    buildForm(); render(); saveDraft(); tccGate(false);
+    say('เติมข้อมูล LPR แล้ว ตรวจสอบหรือแก้ไขตัวเลขและกดบันทึกข้อมูล');
+    return;
+  }
   if(!d.ok){ tccGate(false); say(d.error||'ดำเนินการไม่สำเร็จ'); return; }
   if(req.kind==='save-report'){
     if(tccRecordIdentity()===req.key){
@@ -889,6 +973,7 @@ window.addEventListener('message',event=>{
 });
 $('btnDbSave').onclick=()=>tccRequest('save-report');
 $('btnDbLoad').onclick=()=>tccRequest('load-report');
+$('btnLprPull').onclick=()=>tccRequest('pull-lpr');
 tccGate(false);
 function say(t){ $('msg').textContent=t; clearTimeout(say.t); say.t=setTimeout(()=>$('msg').textContent='',4000); }
 function schedule(){

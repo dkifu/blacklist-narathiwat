@@ -26,6 +26,63 @@ const validDate = value => {
   )
 }
 
+// TCC_LPR_AUTO_V1: fetch an aggregate-only job through the existing host.
+async function pullTccLpr(centerId, reportDate, dataDate, isCurrent) {
+  if (Date.parse(reportDate + 'T00:00:00Z') - Date.parse(dataDate + 'T00:00:00Z') !== 86400000) {
+    throw new Error('วันที่สถิติต้องเป็นหนึ่งวันก่อนวันที่รายงาน')
+  }
+  const controller = new AbortController()
+  const deadline = setTimeout(() => controller.abort(), 120000)
+  const ensureCurrent = () => {
+    if (controller.signal.aborted || !isCurrent()) {
+      throw new Error('หมดเวลารอหรือปิดหน้ารายงานแล้ว กรุณาลองดึงข้อมูลใหม่')
+    }
+  }
+  try {
+    ensureCurrent()
+    const { data: request, error: requestError } = await supabase.rpc('tcc_lpr_request', {
+      p_center_id: centerId, p_report_date: reportDate
+    }).abortSignal(controller.signal)
+    if (requestError) throw requestError
+    const jobId = request?.job_id
+    if (typeof jobId !== 'string' || !jobId) throw new Error('ไม่พบรหัสคำขอ LPR')
+    while (true) {
+      ensureCurrent()
+      const { data: job, error } = await supabase.rpc('tcc_lpr_job_status', {
+        p_job_id: jobId
+      }).abortSignal(controller.signal)
+      if (error) throw error
+      ensureCurrent()
+      if (!job || job.job_id !== jobId) throw new Error('ผลคำขอ LPR ไม่ถูกต้อง')
+      if (job.status === 'failed') throw new Error(job.error || 'ดึงข้อมูล LPR ไม่สำเร็จ')
+      if (job.status === 'succeeded') {
+        if (Number(job.center_id) !== centerId ||
+            job.report_date !== reportDate || job.data_date !== dataDate ||
+            !job.result || typeof job.result !== 'object') {
+          throw new Error('ข้อมูล LPR ไม่ตรงกับศูนย์หรือวันที่รายงาน')
+        }
+        return job
+      }
+      if (!['pending', 'running'].includes(job.status)) {
+        throw new Error('สถานะคำขอ LPR ไม่ถูกต้อง')
+      }
+      await new Promise(resolve => setTimeout(resolve, 1500))
+    }
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error('หมดเวลารอ LPR กรุณาลองดึงข้อมูลใหม่')
+    const messages = {
+      'No enabled LPR cameras': 'ยังไม่ได้เปิดนำมานับกล้อง LPR',
+      'No LPR records for selected cameras': 'ไม่พบข้อมูลรถในวันที่เลือก จึงไม่แก้ไขตัวเลขเดิม',
+      'Collector timeout': 'Collector ไม่ตอบสนอง กรุณาลองใหม่',
+      'LPR source unavailable': 'เชื่อมต่อ LPR Server ไม่สำเร็จ'
+    }
+    throw new Error(messages[err?.message] || err?.message || 'ดึงข้อมูล LPR ไม่สำเร็จ')
+  } finally {
+    clearTimeout(deadline)
+    controller.abort()
+  }
+}
+
 export default function TccDashboardFrame({ profile }) {
   const role = profile?.role
   const ownCenter = Number(profile?.center_id)
@@ -229,7 +286,8 @@ export default function TccDashboardFrame({ profile }) {
       if (
         centralView ||
         !centerId ||
-        !['save-report', 'load-report'].includes(msg.kind)
+        !['save-report', 'load-report', 'pull-lpr'].includes(msg.kind) ||
+        (msg.kind === 'pull-lpr' && (!allowed || viewMode !== 'daily'))
       ) return
 
       const respond = (ok, record = null, message = '', camera = null, alerts = null) => {
@@ -266,7 +324,14 @@ export default function TccDashboardFrame({ profile }) {
         let cameraSnapshot = null
         let vssSnapshot = null
 
-        if (msg.kind === 'load-report') {
+        if (msg.kind === 'pull-lpr') {
+          const job = await pullTccLpr(
+            Number(centerId), msg.reportDate, msg.dataDate,
+            () => event.source === frameRef.current?.contentWindow
+          )
+          if (event.source !== frameRef.current?.contentWindow) return
+          result = { data: job, error: null }
+        } else if (msg.kind === 'load-report') {
           const [savedReport, pingResult, vssResult] = await Promise.all([
             supabase.rpc('tcc_daily_get', {
               p_center_id: Number(centerId),
