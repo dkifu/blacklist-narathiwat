@@ -88,6 +88,91 @@ async function pullTccStatistics(kind, centerId, reportDate, dataDate, isCurrent
   }
 }
 
+// TCC_VSS05_AUTO_PHOTOS_V1: use the same authorized RPCs and private bucket as Hour 3.
+function tccPhotoPaths(records, center, reportDate, central) {
+  const centers = new Set([1, 2, 4, 7, 8, 9])
+  const paths = new Set()
+  for (const record of records) {
+    const id = Number(record?.center_id)
+    if (!centers.has(id) || (!central && id !== Number(center)) ||
+        record?.report_date !== reportDate) continue
+    const prefix = id + '/' + reportDate + '/'
+    for (const kind of ['face', 'lpr']) {
+      for (const item of Array.isArray(record.payload?.[kind]) ? record.payload[kind] : []) {
+        const p = item?.image_path
+        if (typeof p === 'string' && p.startsWith(prefix) &&
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:jpg|jpeg|png|webp)$/i.test(p.slice(prefix.length))) {
+          paths.add(p)
+        }
+      }
+    }
+  }
+  const list = [...paths]
+  if (list.length > 4) {
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      ;[list[i], list[j]] = [list[j], list[i]]
+    }
+  }
+  return list
+}
+
+async function loadTccVss05Photos(center, reportDate, central, isCurrent) {
+  const urls = []
+  let candidates = 0, failed = 0, timedOut = false, timer
+  const snapshot = error => ({reportDate, urls: urls.slice(0, 4), candidates, failed, error})
+  const work = async () => {
+    try {
+      if (!isCurrent()) return snapshot('ยกเลิกการโหลดภาพ')
+      const {data, error} = await supabase.rpc(
+        central ? 'vss05_daily_central' : 'vss05_daily_get',
+        central ? {p_report_date: reportDate} : {p_center_id: Number(center), p_report_date: reportDate}
+      )
+      if (error) return snapshot('ไม่สามารถอ่านรายงาน VSS05')
+      if (!isCurrent() || timedOut) return snapshot('ยกเลิกการโหลดภาพ')
+      const records = central ? (Array.isArray(data?.reports) ? data.reports : []) :
+        (data?.record ? [data.record] : [])
+      const paths = tccPhotoPaths(records, center, reportDate, central)
+      candidates = paths.length
+      let index = 0
+      // Retry with other randomly ordered candidates if one image is missing.
+      while (index < Math.min(paths.length, 16) && urls.length < 4 && !timedOut && isCurrent()) {
+        const batch = paths.slice(index, Math.min(index + 4 - urls.length, 16))
+        index += batch.length
+        const loaded = await Promise.all(batch.map(async path => {
+          try {
+            const {data: blob, error: e} = await supabase.storage.from('vss05-daily-assets').download(path)
+            if (e || !blob || !blob.size || blob.size > 1048576) return null
+            const ext=path.split('.').pop().toLowerCase()
+            const mime=ext==='png'?'image/png':ext==='webp'?'image/webp':'image/jpeg'
+            return await new Promise(resolve => {
+              const reader=new FileReader()
+              reader.onload=()=>resolve(typeof reader.result==='string'?reader.result:null)
+              reader.onerror=()=>resolve(null)
+              reader.readAsDataURL(new Blob([blob],{type:mime}))
+            })
+          } catch { return null }
+        }))
+        if (timedOut || !isCurrent()) break
+        for (const url of loaded) {
+          if (url) urls.push(url)
+          else failed++
+        }
+      }
+      return snapshot(null)
+    } catch { return snapshot('โหลดภาพ VSS05 ไม่สำเร็จ') }
+  }
+  try {
+    return await Promise.race([
+      work(),
+      new Promise(resolve=>{ timer=setTimeout(()=>{
+        timedOut=true
+        resolve(snapshot('หมดเวลารอภาพ VSS05'))
+      },25000) })
+    ])
+  } finally { clearTimeout(timer) }
+}
+
 export default function TccDashboardFrame({ profile }) {
   const role = profile?.role
   const ownCenter = Number(profile?.center_id)
@@ -257,6 +342,10 @@ export default function TccDashboardFrame({ profile }) {
             }))
           }
 
+          const photos = await loadTccVss05Photos(
+            null, msg.reportDate, true,
+            () => event.source === frameRef.current?.contentWindow
+          )
           // ตรวจว่า iframe ที่ขอข้อมูลยังเป็นหน้าปัจจุบัน
           if (event.source !== frameRef.current?.contentWindow) return
           event.source.postMessage({
@@ -273,6 +362,7 @@ export default function TccDashboardFrame({ profile }) {
             cameraExpectedCount: Number(pingCamera?.expected_count || 6),
             savedCount: Number(dayRow?.saved_count || 0),
             expectedCount: Number(dayRow?.expected_count || 6),
+            photos,
             payload
           }, event.origin)
         } catch (err) {
@@ -295,7 +385,7 @@ export default function TccDashboardFrame({ profile }) {
         (msg.kind === 'pull-lpr' && (!allowed || viewMode !== 'daily'))
       ) return
 
-      const respond = (ok, record = null, message = '', camera = null, alerts = null) => {
+      const respond = (ok, record = null, message = '', camera = null, alerts = null, photos = null) => {
         event.source.postMessage({
           source: 'tcc-host',
           kind: 'rpc-result',
@@ -304,7 +394,8 @@ export default function TccDashboardFrame({ profile }) {
           record,
           error: message,
           camera,
-          alerts
+          alerts,
+          photos
         }, event.origin)
       }
 
@@ -328,21 +419,30 @@ export default function TccDashboardFrame({ profile }) {
         let result
         let cameraSnapshot = null
         let vssSnapshot = null
+        let photoSnapshot = null
 
         if (msg.kind === 'pull-lpr') {
           const isCurrent = () => event.source === frameRef.current?.contentWindow
-          const jobs = await Promise.allSettled(
-            ['lpr', 'face'].map(kind => pullTccStatistics(
+          const [jobs, freshPhotos, freshAlerts] = await Promise.all([
+            Promise.allSettled(['lpr', 'face'].map(kind => pullTccStatistics(
               kind, Number(centerId), msg.reportDate, msg.dataDate, isCurrent
-            ))
-          )
+            ))),
+            loadTccVss05Photos(Number(centerId), msg.reportDate, false, isCurrent),
+            Promise.resolve(supabase.rpc('tcc_vss05_alert_authoritative', {
+              p_report_date: msg.reportDate, p_center_id: Number(centerId)
+            })).catch(()=>({error:true}))
+          ])
           if (!isCurrent()) return
+          if (!freshAlerts?.error && freshAlerts?.data) {
+            vssSnapshot = freshAlerts.data
+            photoSnapshot = freshPhotos
+          }
           const unwrap = item => item.status === 'fulfilled'
             ? { job: item.value, error: null }
             : { job: null, error: item.reason?.message || 'ดึงข้อมูลไม่สำเร็จ' }
           result = { data: { lpr: unwrap(jobs[0]), face: unwrap(jobs[1]) }, error: null }
         } else if (msg.kind === 'load-report') {
-          const [savedReport, pingResult, vssResult] = await Promise.all([
+          const [savedReport, pingResult, vssResult, photos] = await Promise.all([
             supabase.rpc('tcc_daily_get', {
               p_center_id: Number(centerId),
               p_data_date: msg.dataDate
@@ -354,8 +454,11 @@ export default function TccDashboardFrame({ profile }) {
             supabase.rpc('tcc_vss05_alert_authoritative', {
               p_report_date: msg.reportDate,
               p_center_id: Number(centerId)
-            })
+            }),
+            loadTccVss05Photos(Number(centerId), msg.reportDate, false,
+              () => event.source === frameRef.current?.contentWindow)
           ])
+          photoSnapshot = photos
           if (pingResult.error) throw pingResult.error
           if (vssResult.error) throw vssResult.error
           result = savedReport
@@ -396,7 +499,8 @@ export default function TccDashboardFrame({ profile }) {
           throw result.error
         }
 
-        respond(true, result.data, '', cameraSnapshot, vssSnapshot)
+        if (event.source !== frameRef.current?.contentWindow) return
+        respond(true, result.data, '', cameraSnapshot, vssSnapshot, photoSnapshot)
 
         if (msg.kind === 'save-report') {
           setRefreshKey(v => v + 1)
