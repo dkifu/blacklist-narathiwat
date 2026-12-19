@@ -35,7 +35,7 @@ const BUCKET = 'cctv-request-assets'
 const LIMIT = 200 * 1024 * 1024
 const CENTER_NAMES = { 1:'นราธิวาส',2:'ปัตตานี',4:'หาดใหญ่',7:'ตากใบ',8:'สุไหง-โกลก',9:'เบตง' }
 
-// CCTV_REQUESTS_LPR_MONTHLY_V1: LPA/AI classification and Thai registration provinces.
+// CCTV_REQUESTS_LPR_MONTHLY_V1: LPR/AI classification and Thai registration provinces.
 const LPA_AI_SUBTYPES = ['LPR', 'FACE ID', 'IVA', 'อื่นๆ']
 const LPR_PROVINCES = ['กรุงเทพมหานคร','กระบี่','กาญจนบุรี','กาฬสินธุ์','กำแพงเพชร','ขอนแก่น','จันทบุรี','ฉะเชิงเทรา','ชลบุรี','ชัยนาท','ชัยภูมิ','ชุมพร','เชียงราย','เชียงใหม่','ตรัง','ตราด','ตาก','นครนายก','นครปฐม','นครพนม','นครราชสีมา','นครศรีธรรมราช','นครสวรรค์','นนทบุรี','นราธิวาส','น่าน','บึงกาฬ','บุรีรัมย์','ปทุมธานี','ประจวบคีรีขันธ์','ปราจีนบุรี','ปัตตานี','พระนครศรีอยุธยา','พะเยา','พังงา','พัทลุง','พิจิตร','พิษณุโลก','เพชรบุรี','เพชรบูรณ์','แพร่','ภูเก็ต','มหาสารคาม','มุกดาหาร','แม่ฮ่องสอน','ยโสธร','ยะลา','ร้อยเอ็ด','ระนอง','ระยอง','ราชบุรี','ลพบุรี','ลำปาง','ลำพูน','เลย','ศรีสะเกษ','สกลนคร','สงขลา','สตูล','สมุทรปราการ','สมุทรสงคราม','สมุทรสาคร','สระแก้ว','สระบุรี','สิงห์บุรี','สุโขทัย','สุพรรณบุรี','สุราษฎร์ธานี','สุรินทร์','หนองคาย','หนองบัวลำภู','อ่างทอง','อำนาจเจริญ','อุดรธานี','อุตรดิตถ์','อุทัยธานี','อุบลราชธานี']
 const newLprSelections = () => ({ plate:'', face:'', overview:'' })
@@ -45,7 +45,7 @@ const EVENT_TYPES = [
   { value: 1, label: 'เหตุการณ์ความไม่สงบ' },
   { value: 2, label: 'อุบัติเหตุ' },
   { value: 3, label: 'อาชญากรรม' },
-  { value: 4, label: 'LPA/AI' },
+  { value: 4, label: 'LPR/AI' },
 ]
 const REPORT_COLUMNS = [
   'เลขเคส','วันที่ข้อมูล','เวลา','เจ้าหน้าที่ Operator','ประเภทเหตุ','รหัสเหตุ',
@@ -139,7 +139,7 @@ const monthlyWarning = s => {
   return missing.join(' · ')
 }
 const FIELD_NAMES={
-  case_reference:'เลขเคส (รายเดือน / สะสม)',report_date:'วันที่รายงาน (ชั่วโมงที่ 8)',shift:'กะรายงาน (ชั่วโมงที่ 8)',operator_name:'Operator',alarm_source:'ที่มา Alarm',record_date:'วันที่เขียนคำร้อง',record_time:'เวลาเขียนคำร้อง',event_type_code:'ประเภทเหตุ',event_date:'วันที่เกิดเหตุ',event_time:'เวลาเกิดเหตุ',national_cctv_unit:'CCTV แห่งชาติ',camera_ip:'IP Address กล้อง',lpaSubtype:'หัวข้อย่อย LPA/AI',plateLetters:'หมวดอักษรทะเบียน',plateNumber:'เลขทะเบียนรถ',plateProvince:'จังหวัดทะเบียน',officers:'เจ้าหน้าที่ผู้ขอ',evidence:'หลักฐานแนบเคส',lpr:'รายงาน LPR'
+  case_reference:'เลขเคส (รายเดือน / สะสม)',report_date:'วันที่รายงาน (ชั่วโมงที่ 8)',shift:'กะรายงาน (ชั่วโมงที่ 8)',operator_name:'Operator',alarm_source:'ที่มา Alarm',record_date:'วันที่เขียนคำร้อง',record_time:'เวลาเขียนคำร้อง',event_type_code:'ประเภทเหตุ',event_date:'วันที่เกิดเหตุ',event_time:'เวลาเกิดเหตุ',national_cctv_unit:'CCTV แห่งชาติ',camera_ip:'IP Address กล้อง',lpaSubtype:'หัวข้อย่อย LPR/AI',plateLetters:'หมวดอักษรทะเบียน',plateNumber:'เลขทะเบียนรถ',plateProvince:'จังหวัดทะเบียน',officers:'เจ้าหน้าที่ผู้ขอ',evidence:'หลักฐานแนบเคส',lpr:'รายงาน LPR'
 }
 const issueKeys = msg => {
   const keys=[]
@@ -815,7 +815,7 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
       return null
     }
     if (Number(form.event_type_code) === 4 && !lpaSubtype) {
-      failFields({lpaSubtype:'กรุณาเลือกหัวข้อย่อย LPA/AI ก่อนบันทึก'}); return null
+      failFields({lpaSubtype:'กรุณาเลือกหัวข้อย่อย LPR/AI ก่อนบันทึก'}); return null
     }
     if (Number(form.event_type_code) === 4 && lpaSubtype === 'LPR') {
       if (!plateLetters.trim() || !/^[0-9]{1,7}$/.test(plateNumber.trim()) || !plateProvince) {
@@ -1503,19 +1503,23 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
        {pdfCheck.error&&<p className="cr-muted" role="status">ตรวจสอบไฟล์ PDF ไม่สำเร็จ: {pdfCheck.error}</p>}
        {canDeleteAny&&cleanupReadError&&<p className="cr-muted" role="status">ตรวจสอบไฟล์ค้างไม่สำเร็จ: {cleanupReadError}</p>}
        {canDeleteAny&&cleanupPending.length>0&&<div className="cr-panel cr-actions"><span className="cr-muted">มีไฟล์ค้างจากใบคำร้องที่ลบแล้ว {cleanupPending.length} รายการ</span><button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={retryDeletedCleanup}><RefreshCw size={15}/> ล้างไฟล์ค้าง</button></div>}
-      <div className="cr-panel cr-table-wrap"><table className="cr-table"><thead><tr><th>ใบคำร้อง</th><th>วันที่เขียนคำร้อง</th><th>รายละเอียดเหตุการณ์ / กล้อง</th><th>ที่มา</th><th>สถานะ</th><th></th></tr></thead><tbody>
+      <div className="cr-panel cr-table-wrap cr-case-list-wrap"><table className="cr-table cr-case-list-table">
+        <colgroup><col className="cr-case-col-ref"/><col className="cr-case-col-date"/><col className="cr-case-col-event"/><col className="cr-case-col-source"/><col className="cr-case-col-status"/><col className="cr-case-col-actions"/></colgroup>
+        <thead><tr><th>ใบคำร้อง</th><th>วันที่เขียนคำร้อง</th><th>รายละเอียดเหตุการณ์ / กล้อง</th><th>ที่มา</th><th>สถานะ</th><th className="cr-case-action-head">จัดการ</th></tr></thead><tbody>
         {visibleCases.map(c=><tr key={c.id}><td><b>{caseLabel(c)}</b>{canChooseCenter&&<><br/><small>{CENTER_NAMES[c.center_id]||c.center_id}</small></>}</td><td>{c.record_date||'-'}<br/><small>{String(c.record_time||'').slice(0,5)}</small></td>
           <td className="cr-case-event-cell"><div className="cr-case-event-summary" title={c.event_description||'ไม่ระบุรายละเอียดเหตุการณ์'}>{c.event_description||'ไม่ระบุรายละเอียดเหตุการณ์'}</div><small className="cr-case-event-camera" title={`${c.camera_ip||'-'} · ${c.camera_name||'-'}`}>{c.camera_ip||'-'} · {c.camera_name||'-'}</small></td><td>{c.alarm_source||'-'}</td>
-          <td><span className={`cr-status cr-${c.status}`}>{c.status==='submitted'?'ส่งแล้ว':c.status==='draft'?'แบบร่าง':'ยกเลิก'}</span>
+          <td className="cr-case-status-cell"><div className="cr-case-status-pills">
+              <span className={`cr-status cr-${c.status}`}>{c.status==='submitted'?'ส่งแล้ว':c.status==='draft'?'แบบร่าง':'ยกเลิก'}</span>
+              {CASE_FLAGS.filter(f=>c[f.key]===true).map(f=><span key={f.key} className={`cr-status cr-case-flag-pill cr-flag-${f.kind}`}>{f.label}</span>)}
+            </div>
              {!monthlyListError&&c.report_date>='2026-12-01'&&['draft','submitted'].includes(c.status)&&<small className={monthlyRows[c.id]?.is_complete?'cr-monthly-tag':'cr-monthly-warning'} style={{display:'block',marginTop:6}}>{monthlyRows[c.id]?.is_complete?'✓ ไฟล์รายงานประจำเดือนครบ':`⚠ ${monthlyWarning(monthlyRows[c.id])}`}</small>}
               {pdfCheck.ids!==null&&!pdfCheck.ids.has(c.id)&&<small style={{display:'block',marginTop:6,color:'#fbbf24',fontWeight:600}} title="ไม่พบไฟล์ PDF ในรายการหลักฐานที่บันทึกไว้">⚠ ไม่พบ PDF</small>}
            </td>
           <td>
-            <div className="cr-case-row-actions cr-case-row-with-flags">
-               {CASE_FLAGS.some(f=>c[f.key]===true)&&<div className="cr-case-flag-tags">{CASE_FLAGS.filter(f=>c[f.key]===true).map(f=><span key={f.key} className={`cr-case-flag-tag cr-flag-${f.kind}`}>{f.label}</span>)}</div>}
-              {['draft','submitted'].includes(c.status)&&<button type="button" className="cr-btn cr-line-button" disabled={Boolean(busy)} onClick={()=>setLineCaseId(c.id)}><Share2 size={15}/> แชร์ LINE</button>}
+            <div className="cr-case-row-actions cr-case-row-compact">
+              {['draft','submitted'].includes(c.status)&&<button type="button" className="cr-btn cr-line-button" disabled={Boolean(busy)} onClick={()=>setLineCaseId(c.id)} title="แชร์ LINE" aria-label="แชร์ LINE"><Share2 size={13}/> LINE</button>}
               <button type="button" className="cr-btn" disabled={Boolean(busy)} onClick={()=>openCase(c)}>ดูเคส</button>
-              {canDeleteAny&&(role==='admin'||Number(c.center_id)===Number(profile?.center_id))&&<button type="button" className="cr-btn cr-case-danger" disabled={Boolean(busy)} onClick={()=>removeCase(c)} title="ลบใบคำร้องและหลักฐานอย่างถาวร"><Trash2 size={15}/> ลบ</button>}
+              {canDeleteAny&&(role==='admin'||Number(c.center_id)===Number(profile?.center_id))&&<button type="button" className="cr-btn cr-case-danger" disabled={Boolean(busy)} onClick={()=>removeCase(c)} title="ลบใบคำร้องและหลักฐานอย่างถาวร" aria-label="ลบใบคำร้องและหลักฐานอย่างถาวร"><Trash2 size={15}/></button>}
             </div>
           </td></tr>)}
         {!visibleCases.length&&<tr><td colSpan="6" className="cr-empty">ยังไม่มีข้อมูลในช่วงที่เลือก</td></tr>}
@@ -1606,7 +1610,7 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
         <div className="cr-lpr-bottom-fields" style={{marginTop:16}}>
           <div className="cr-grid">
         {Number(form.event_type_code) === 4 && (
-          <Field label="หัวข้อย่อย LPA/AI" required issue={fieldIssues.lpaSubtype}>
+          <Field label="หัวข้อย่อย LPR/AI" required issue={fieldIssues.lpaSubtype}>
             <select value={lpaSubtype} disabled={incidentReadOnly} onChange={e => {
               if(e.target.value!==lpaSubtype)setField('cr_lpr_review',{})
               clearIssue('lpaSubtype');setLpaSubtype(e.target.value)
