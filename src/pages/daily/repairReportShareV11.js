@@ -88,24 +88,73 @@ export async function prepareRepairShareV11(args){
  return signedPages()
 }
 
+// VSS_REPAIR_SHARE_LAYOUT_V12: presentation only; V11 transport and image cache unchanged.
+function shortSummary(v,limit=140){
+ const chars=Array.from(String(v??'').replace(/\s+/g,' ').trim())
+ return chars.length>limit?chars.slice(0,limit-1).join('')+'…':chars.join('')||'-'
+}
+function summaryCount(v){
+ return v==null||v===''||!Number.isFinite(Number(v))||Number(v)<0?null:Number(v)
+}
+function equipmentSummary(order,kind){
+ const items=Array.isArray(order.equipment_items)?order.equipment_items:[]
+ const counts=items.map(item=>({
+  name:shortSummary(item?.name,45),
+  count:summaryCount(kind==='failed'?(item?.failed_count??item?.damaged_count??item?.quantity):item?.reset_count)
+ }))
+ const positive=counts.filter(x=>x.count>0)
+ if(!positive.length)return counts.some(x=>x.count!==null)?'ไม่มีรายการ':'ไม่ระบุ'
+ return shortSummary(positive.map(x=>x.name+' × '+x.count).join(' · '),175)
+}
+function repairDoneTime(raw){
+ if(!raw)return 'ยังไม่ระบุ'
+ const date=new Date(raw)
+ if(Number.isNaN(date.getTime()))return 'ยังไม่ระบุ'
+ const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{
+  timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+ }).formatToParts(date).map(x=>[x.type,x.value]))
+ return parts.day+'/'+parts.month+'/'+(Number(parts.year)+543)+' เวลา '+parts.hour+':'+parts.minute+' น.'
+}
 export function buildRepairFlexV11(order,snapshot){
  const tx=(v,extra={})=>({type:'text',text:String(v),wrap:true,...extra})
  const ticket=value(order.ticket_no,50),center=value(order.center_name_snapshot,50)
  const label=team(order.team_code)
+ const statuses={draft:'ฉบับร่าง',submitted:'แจ้งซ่อมแล้ว',accepted:'รับงานแล้ว',in_progress:'กำลังดำเนินการ',completed:'ซ่อมเสร็จ',closed:'ปิดงานแล้ว',cancelled:'ยกเลิก'}
+ const status=statuses[order.status]||'ไม่ระบุสถานะ'
+ const finished=['closed','completed'].includes(order.status)
+ const statusColor=finished?'#087443':order.status==='cancelled'?'#B91C1C':'#9A580B'
+ const statusBg=finished?'#E4F6EC':order.status==='cancelled'?'#FEECEC':'#FFF4DF'
+ const count=v=>summaryCount(v)??'–'
+ const unresolved=summaryCount(order.repair_unusable_count)
+ const reason=shortSummary(order.repair_unusable_reason,120)
+ const row=(k,v,color='#172C45')=>({type:'box',layout:'horizontal',spacing:'sm',contents:[
+  tx(k,{size:'xs',color:'#64748B',flex:4}),tx(v,{size:'sm',color,flex:7})
+ ]})
  const body=[
-  {type:'box',layout:'horizontal',spacing:'sm',contents:[tx('เลขใบแจ้งซ่อม',{size:'xs',color:'#64748B',flex:4}),tx(ticket,{size:'sm',color:'#172C45',flex:6,align:'end'})]},
-  {type:'box',layout:'horizontal',spacing:'sm',contents:[tx('ศูนย์',{size:'xs',color:'#64748B',flex:4}),tx(center,{size:'sm',color:'#172C45',flex:6,align:'end'})]},
+  {type:'box',layout:'vertical',backgroundColor:statusBg,cornerRadius:'6px',paddingAll:'9px',contents:[
+   tx(status,{size:'lg',color:statusColor,weight:'bold',align:'center'})
+  ]},
+  tx('สรุปผลการซ่อม',{size:'sm',weight:'bold',color:'#172C45',margin:'md'}),
+  row('ปัญหาที่พบ',shortSummary(order.repair_problem_found||order.repair_cause)),
+  row('อุปกรณ์เสีย',equipmentSummary(order,'failed')),
+  row('ค้าง / Reset',equipmentSummary(order,'reset')),
+  row('การแก้ไข',shortSummary(order.repair_fix_method||order.repair_result,120)),
+  {type:'box',layout:'horizontal',spacing:'xs',backgroundColor:'#F1F5F9',cornerRadius:'5px',paddingAll:'6px',contents:[
+   tx('ดับ '+count(order.repair_down_count),{size:'xs',weight:'bold',color:'#475569',align:'center',flex:1}),
+   tx('ใช้ได้ '+count(order.repair_usable_count),{size:'xs',weight:'bold',color:'#087443',align:'center',flex:1}),
+   tx('ค้างซ่อม '+count(order.repair_unusable_count),{size:'xs',weight:'bold',color:unresolved===0?'#087443':'#B45309',align:'center',flex:1})
+  ]},
+  ...(unresolved!==0&&reason!=='-'?[row('สาเหตุที่ค้าง',reason,'#B45309')]:[]),
+  row('ซ่อมเสร็จ',repairDoneTime(order.repair_completed_at),finished?'#087443':'#475569'),
   {type:'separator',margin:'md'},tx('เอกสารแจ้งซ่อม '+snapshot.images.length+' หน้า',{size:'sm',weight:'bold',margin:'md'})
  ]
- // Same image row/component and URI action pattern as CctvRequestLineShare.
- for(let i=0;i<snapshot.images.length;i+=2){
-  body.push({type:'box',layout:'horizontal',spacing:'sm',margin:'sm',contents:snapshot.images.slice(i,i+2).map(p=>({
-   type:'image',url:p.url,size:'full',aspectRatio:'4:3',aspectMode:'fit',backgroundColor:'#E5E7EB',flex:1,
-   action:{type:'uri',label:'ดูภาพใหญ่',uri:p.url}
-  }))})
- }
+ // One row at all page counts; A4 proportions and white background keep the complete page.
+ body.push({type:'box',layout:'horizontal',spacing:'xs',margin:'sm',contents:snapshot.images.map(p=>({
+  type:'image',url:p.url,size:'full',aspectRatio:'210:297',aspectMode:'fit',backgroundColor:'#FFFFFF',flex:1,
+  action:{type:'uri',label:'ดูภาพใหญ่',uri:p.url}
+ }))})
  body.push(tx('แตะภาพเพื่อดูภาพใหญ่ · เปิดดูได้ถึง '+fmtShareDate(snapshot.expires_at),{size:'xxs',color:'#64748B',margin:'md'}))
- return {type:'flex',altText:'ใบแจ้งซ่อม '+ticket+' · '+center,contents:{type:'bubble',size:'mega',
+ return {type:'flex',altText:status+' · ใบแจ้งซ่อม '+ticket+' · '+center,contents:{type:'bubble',size:'mega',
   header:{type:'box',layout:'horizontal',backgroundColor:'#172C45',paddingAll:'16px',spacing:'md',contents:[
    {type:'box',layout:'vertical',flex:6,spacing:'xs',contents:[tx(label,{color:'#A5C9EE',size:'xs'}),tx('ใบแจ้งซ่อม CCTV',{color:'#FFFFFF',weight:'bold',size:'sm'})]},
    {type:'box',layout:'vertical',flex:4,spacing:'xs',contents:[tx(ticket,{size:'xs',color:'#FFFFFF',align:'end',weight:'bold'}),tx(center,{size:'xs',color:'#FFFFFF',align:'end',weight:'bold'})]}
