@@ -1131,3 +1131,14 @@
   .rp-photo-cell{print-color-adjust:exact;-webkit-print-color-adjust:exact}
 }
 
+/* VSS_REPAIR_CENTER_EVIDENCE_V5 */
+.rp-ce-grid{display:grid;gap:2mm;flex:1 1 0;min-height:0;min-width:0}
+.rp-ce-share-panel{display:grid;gap:8px;padding:10px;border:1px solid #475569;border-radius:9px;background:#162338;color:#f1f5f9}
+.rp-ce-share-heading,.rp-ce-share-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rp-ce-share-heading{justify-content:space-between}
+.rp-ce-share-panel button{display:inline-flex;align-items:center;gap:6px;padding:8px 10px;border:1px solid #64748b;border-radius:6px;color:inherit;background:#27364c;cursor:pointer}
+.rp-ce-share-panel .rp-share-image-button{background:#08753e;border-color:#35bd73;color:#fff}
+.rp-ce-share-panel button:disabled{opacity:.5}
+.rp-ce-share-error{color:#fca5a5}
+@media print{.rp-center-evidence-report .rp-photo-cell{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+

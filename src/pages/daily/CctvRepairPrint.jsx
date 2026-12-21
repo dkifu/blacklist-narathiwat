@@ -4,6 +4,7 @@ import { Printer, X, Copy, Share2, ImageDown, ExternalLink } from 'lucide-react'
 import './CctvRepairPrint.css'
 // VSS_REPAIR_PHOTOS_V1
 import RepairPhotoReport, { useSavedRepairPhotos } from './RepairPhotoReport'
+import { CenterEvidenceReport, useCenterEvidence } from './CenterRepairEvidence' // VSS_REPAIR_CENTER_EVIDENCE_V5
 import visionLogo from '../../assets/vision-logo.png'
 
 
@@ -172,6 +173,15 @@ export default function CctvRepairPrint({
   const photoReport = useSavedRepairPhotos(initialOrder?.id, initialOrder?.status)
   const hasPhotoReport = photoReport.before.length > 0 && photoReport.after.length > 0 // VSS_REPAIR_PHOTOS_V3
   const [imageBusy, setImageBusy] = useState(false)
+  const centerPaperRef=useRef(null)
+  const centerReport=useCenterEvidence(initialOrder?.id,initialOrder?.status)
+  const hasCenterReport=centerReport.photos.length>0
+  const reportLoading=photoReport.loading||centerReport.loading
+  const reportError=photoReport.error||centerReport.error
+  const pageCount=1+Number(hasPhotoReport)+Number(hasCenterReport)
+  const [shareFiles,setShareFiles]=useState([])
+  const [shareError,setShareError]=useState('')
+  const [shareNotice,setShareNotice]=useState('')
 
   const [loadingSavedOrder, setLoadingSavedOrder] = useState(false)
   const [savedOrderError, setSavedOrderError] = useState('')
@@ -331,17 +341,19 @@ const createRepairImage = async (paper) => {
   return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('สร้างภาพใบงานไม่สำเร็จ')),'image/png'))
 }
 const getRepairPapers = () => {
-  if (photoReport.loading) throw new Error('กำลังโหลดภาพรายงาน')
-  if (photoReport.error) throw new Error(photoReport.error)
-  if (!paperRef.current || (hasPhotoReport && !photoPaperRef.current)) throw new Error('ไม่พบหน้ารายงาน')
-  return hasPhotoReport ? [paperRef.current,photoPaperRef.current] : [paperRef.current]
+  if(reportLoading)throw new Error('กำลังโหลดภาพรายงาน')
+  if(reportError)throw new Error(reportError)
+  const pages=[paperRef.current,...(hasPhotoReport?[photoPaperRef.current]:[]),...(hasCenterReport?[centerPaperRef.current]:[])]
+  if(pages.some(p=>!p))throw new Error('ไม่พบหน้ารายงาน')
+  return pages
 }
 const safeTicket = () => String(order.ticket_no || 'CCTV').replace(/[^a-zA-Z0-9_-]/g,'_')
 const saveRepairImagePng = async () => {
   if(imageBusy)return
   setImageBusy(true)
   try {
-    const blobs=await Promise.all(getRepairPapers().map(createRepairImage))
+    const blobs=[]
+    for(const paper of getRepairPapers())blobs.push(await createRepairImage(paper))
     let blob=blobs[0],name=`CCTV-Repair-${safeTicket()}.png`
     if(blobs.length>1){
       const {default:JSZip}=await import('jszip')
@@ -356,37 +368,80 @@ const saveRepairImagePng = async () => {
   }catch(error){window.alert('บันทึกรูปไม่สำเร็จ: '+error.message)}
   finally{setImageBusy(false)}
 }
-const copyRepairImage = async (mode='both') => {
+const copyRepairImage = async (paper,page) => {
   if(imageBusy)return
   if(!navigator.clipboard?.write||typeof ClipboardItem==='undefined'){
     window.alert('เบราว์เซอร์นี้ไม่รองรับการคัดลอกรูป');return
   }
   setImageBusy(true)
-  try {
-    const pages=mode==='page1'?[paperRef.current]:mode==='page2'?[photoPaperRef.current]:getRepairPapers()
-    if(pages.some(p=>!p))throw new Error('ไม่พบหน้าที่เลือก')
-    // Experimental: request two independent image/png ClipboardItems in one call.
-    // Do NOT silently merge or copy only page one on failure.
-    const jobs=pages.map(createRepairImage)
-    // If the clipboard rejects multiple items synchronously, consume rendering rejections too.
-    jobs.forEach(job=>job.catch(()=>{}))
-    await navigator.clipboard.write(jobs.map(job=>new ClipboardItem({'image/png':job})))
-    window.alert(pages.length===2
-      ? 'ส่งคำสั่งคัดลอก 2 ภาพแยกแล้ว กรุณาวางใน LINE และตรวจสอบว่าครบทั้ง 2 หน้า (ขึ้นอยู่กับระบบ Clipboard/LINE)'
-      : `คัดลอกหน้า ${mode==='page2'?2:1} สำเร็จ เปิด LINE แล้ววางภาพได้เลย`)
-  }catch(error){window.alert('คัดลอกไม่สำเร็จ: '+error.message+' | ยังไม่ได้รวมภาพหรือเปลี่ยนเป็นวิธีอื่น')}
+  try{
+    if(!paper)throw new Error('ไม่พบหน้าที่เลือก')
+    const job=createRepairImage(paper);job.catch(()=>{})
+    await navigator.clipboard.write([new ClipboardItem({'image/png':job})])
+    window.alert('คัดลอกหน้า '+page+' สำเร็จ เปิด LINE แล้ววางได้เลย')
+  }catch(e){window.alert('คัดลอกไม่สำเร็จ: '+e.message)}
   finally{setImageBusy(false)}
 }
-const shareRepairImage = async () => {
+const downloadShareFile=(file,name=file.name)=>{
+  const url=URL.createObjectURL(file),a=document.createElement('a')
+  a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove()
+  setTimeout(()=>URL.revokeObjectURL(url),1500)
+}
+const shareRepairImage=async()=>{
   if(imageBusy)return
-  if(typeof navigator.share!=='function'){window.alert('เบราว์เซอร์นี้ไม่รองรับ Web Share กรุณาลองคัดลอกหรือบันทึกรูป');return}
-  setImageBusy(true)
+  setImageBusy(true);setShareFiles([]);setShareError('');setShareNotice('')
   try{
-    const blobs=await Promise.all(getRepairPapers().map(createRepairImage))
-    const files=blobs.map((blob,i)=>new File([blob],`CCTV-Repair-${safeTicket()}-page-${i+1}.png`,{type:'image/png'}))
-    if(navigator.canShare&&!navigator.canShare({files}))throw new Error('อุปกรณ์นี้ไม่รองรับการแชร์ไฟล์ชุดนี้')
-    await navigator.share({files,title:`ใบแจ้งซ่อม CCTV ${order.ticket_no||''}`})
-  }catch(error){if(error.name!=='AbortError')window.alert('แชร์ไม่สำเร็จ: '+error.message)}
+    const pages=getRepairPapers(),files=[]
+    for(let i=0;i<pages.length;i++){
+      const blob=await createRepairImage(pages[i])
+      files.push(new File([blob],`CCTV-Repair-${safeTicket()}-page-${i+1}.png`,{type:'image/png'}))
+    }
+    // Render first: a fresh click on Share preserves the browser's transient activation.
+    setShareFiles(files)
+  }catch(e){window.alert('สร้างไฟล์แชร์ไม่สำเร็จ: '+e.message)}
+  finally{setImageBusy(false)}
+}
+const canNativeShare=()=>{
+  try{return !!shareFiles.length&&typeof navigator.share==='function'&&
+    (!navigator.canShare||navigator.canShare({files:shareFiles}))}
+  catch{return false}
+}
+const nativeShare=async()=>{
+  if(imageBusy||!canNativeShare())return
+  setImageBusy(true);setShareError('');setShareNotice('')
+  try{
+    await navigator.share({files:shareFiles,title:`ใบแจ้งซ่อม CCTV ${order.ticket_no||''}`})
+    setShareNotice('ส่งไฟล์ให้หน้าต่างแชร์แล้ว หากเลือก LINE ให้ตรวจสอบและกดส่งในแชต')
+  }catch(e){if(e.name!=='AbortError')setShareError('แชร์ผ่านระบบไม่สำเร็จ กรุณาใช้บันทึกไฟล์สำหรับ LINE: '+e.message)}
+  finally{setImageBusy(false)}
+}
+const saveShareFolder=async()=>{
+  if(imageBusy||!shareFiles.length)return
+  setImageBusy(true);setShareError('');setShareNotice('')
+  try{
+    if(typeof window.showDirectoryPicker!=='function')throw new Error('เบราว์เซอร์นี้ไม่รองรับการเลือกโฟลเดอร์ ใช้ดาวน์โหลด ZIP หรือดาวน์โหลดทีละหน้า')
+    const parent=await window.showDirectoryPicker({mode:'readwrite'})
+    const name=`CCTV-Repair-${safeTicket()}-${new Date().toISOString().replace(/[:.]/g,'-')}-${crypto.randomUUID().slice(0,8)}`
+    const dir=await parent.getDirectoryHandle(name,{create:true})
+    for(const file of shareFiles){
+      const handle=await dir.getFileHandle(file.name,{create:true})
+      const writable=await handle.createWritable()
+      try{await writable.write(file);await writable.close()}catch(e){await writable.abort().catch(()=>{});throw e}
+    }
+    setShareNotice('บันทึก '+shareFiles.length+' ภาพในโฟลเดอร์ '+name+' แล้ว เลือกภาพทั้งหมดแล้วลากเข้า LINE')
+  }catch(e){if(e.name!=='AbortError')setShareError('บันทึกโฟลเดอร์ไม่สำเร็จ: '+e.message+' (อาจมีบางไฟล์ถูกบันทึกแล้ว)')}
+  finally{setImageBusy(false)}
+}
+const shareZip=async()=>{
+  if(imageBusy||!shareFiles.length)return
+  setImageBusy(true);setShareError('')
+  try{
+    const {default:JSZip}=await import('jszip'),zip=new JSZip()
+    for(const f of shareFiles)zip.file(f.name,f)
+    const blob=await zip.generateAsync({type:'blob'})
+    downloadShareFile(blob,`CCTV-Repair-${safeTicket()}.zip`)
+    setShareNotice('ดาวน์โหลด ZIP แล้ว แตกไฟล์ จากนั้นลากภาพทั้งหมดเข้า LINE')
+  }catch(e){setShareError('ดาวน์โหลดไม่สำเร็จ: '+e.message)}
   finally{setImageBusy(false)}
 }
 
@@ -408,15 +463,15 @@ const shareRepairImage = async () => {
           <div className="rp-toolbar-copy">
             <strong>พรีวิวใบแจ้งซ่อม A4</strong>
             <small>
-              {photoReport.error
-                ? `โหลดภาพรายงานไม่สำเร็จ: ${photoReport.error}`
-                : photoReport.loading
+              {reportError
+                ? `โหลดภาพรายงานไม่สำเร็จ: ${reportError}`
+                : reportLoading
                   ? 'กำลังโหลดภาพประกอบรายงาน...'
                   : savedOrderError
                     ? `โหลดผลซ่อมไม่สำเร็จ: ${savedOrderError}`
                     : loadingSavedOrder
                       ? 'กำลังโหลดผลซ่อมล่าสุด...'
-                      : imageBusy ? 'กำลังสร้างภาพ...' : hasPhotoReport ? 'เอกสาร 2 หน้า' : 'เอกสาร 1 หน้า'}
+                      : imageBusy ? 'กำลังสร้างภาพ...' : `เอกสาร ${pageCount} หน้า`}
             </small>
           </div>
           <button type="button" className="rp-v2-close" onClick={onClose} aria-label="ปิดพรีวิว">
@@ -427,33 +482,32 @@ const shareRepairImage = async () => {
         <div className="rp-toolbar-actions rp-v2-actions">
           <div className="rp-v2-group rp-v2-copy-group" aria-label="คัดลอกภาพรายงาน">
             <button type="button" className="rp-copy-image-button"
-              onClick={()=>copyRepairImage('page1')}
+              onClick={()=>copyRepairImage(paperRef.current,1)}
               disabled={imageBusy||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
               <Copy size={16}/> คัดลอกหน้า 1
             </button>
-            <button type="button" className="rp-copy-image-button"
-              onClick={()=>copyRepairImage('page2')}
-              disabled={imageBusy||photoReport.loading||!!photoReport.error||!hasPhotoReport||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
-              <Copy size={16}/> คัดลอกหน้า 2
-            </button>
-            <button type="button" className="rp-copy-image-button rp-v2-copy-both"
-              title="ทดลองคัดลอก PNG สองภาพแยกกัน ขึ้นกับระบบ Clipboard/LINE"
-              onClick={()=>copyRepairImage('both')}
-              disabled={imageBusy||photoReport.loading||!!photoReport.error||!hasPhotoReport||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
-              <Copy size={16}/> คัดลอก 2 ภาพ
-            </button>
+            {hasPhotoReport&&<button type="button" className="rp-copy-image-button"
+              onClick={()=>copyRepairImage(photoPaperRef.current,2)}
+              disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
+              <Copy size={16}/> คัดลอกหน้า 2 (ช่าง)
+            </button>}
+            {hasCenterReport&&<button type="button" className="rp-copy-image-button"
+              onClick={()=>copyRepairImage(centerPaperRef.current,hasPhotoReport?3:2)}
+              disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
+              <Copy size={16}/> คัดลอกหน้า {hasPhotoReport?3:2} (สภ.)
+            </button>}
           </div>
           <div className="rp-v2-group rp-v2-export-group" aria-label="ส่งออกเอกสาร">
             <button type="button" className="rp-share-image-button" onClick={shareRepairImage}
-              disabled={imageBusy||photoReport.loading||!!photoReport.error||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
-              <Share2 size={16}/> แชร์ LINE
+              disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
+              <Share2 size={16}/> แชร์ LINE ({pageCount} ภาพ)
             </button>
             <button type="button" className="rp-save-image-button" onClick={saveRepairImagePng}
-              disabled={imageBusy||photoReport.loading||!!photoReport.error||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
-              <ImageDown size={16}/> {hasPhotoReport?'บันทึก ZIP':'บันทึก PNG'}
+              disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
+              <ImageDown size={16}/> {pageCount>1?'บันทึก ZIP':'บันทึก PNG'}
             </button>
             <button type="button" className="rp-print-button" onClick={exportOnePagePdf}
-              disabled={imageBusy||photoReport.loading||!!photoReport.error||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
+              disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
               <Printer size={16}/> พิมพ์ / PDF
             </button>
           </div>
@@ -463,6 +517,18 @@ const shareRepairImage = async () => {
             <ExternalLink size={16}/> เปิดเบราว์เซอร์
           </a>
         </div>
+        {!!shareFiles.length&&<section className="rp-ce-share-panel" aria-label="ส่งรูปทั้งหมดเข้า LINE">
+          <div className="rp-ce-share-heading"><strong>พร้อมแชร์ {shareFiles.length} ภาพ</strong><button type="button" disabled={imageBusy} onClick={()=>setShareFiles([])}><X size={16}/> ปิด</button></div>
+          <div className="rp-ce-share-actions">
+            {canNativeShare()&&<button type="button" className="rp-share-image-button" disabled={imageBusy} onClick={nativeShare}><Share2 size={16}/> แชร์ผ่านระบบ (เลือก LINE)</button>}
+            {typeof window.showDirectoryPicker==='function'&&<button type="button" disabled={imageBusy} onClick={saveShareFolder}><ImageDown size={16}/> บันทึกทุกภาพลงโฟลเดอร์</button>}
+            <button type="button" disabled={imageBusy} onClick={shareZip}><ImageDown size={16}/> ดาวน์โหลด ZIP</button>
+            {shareFiles.map((file,i)=><button type="button" key={file.name} disabled={imageBusy} onClick={()=>downloadShareFile(file)}>PNG หน้า {i+1}</button>)}
+          </div>
+          <small>บนคอม: หากไม่มี LINE ในหน้าต่างแชร์ ให้บันทึกไฟล์ทั้งหมด แล้วเลือกภาพในโฟลเดอร์ลากเข้าแชต LINE</small>
+          {shareError&&<small role="alert" className="rp-ce-share-error">{shareError}</small>}
+          {shareNotice&&<small role="status">{shareNotice}</small>}
+        </section>}
       </div>
 
       {/* =====================================
@@ -960,6 +1026,10 @@ const shareRepairImage = async () => {
         {hasPhotoReport && !photoReport.loading && !photoReport.error && (
           <RepairPhotoReport paperRef={photoPaperRef} order={order} submitted={submitted}
             before={photoReport.before} after={photoReport.after} />
+        )}
+        {hasCenterReport&&!centerReport.loading&&!centerReport.error&&!photoReport.loading&&(
+          <CenterEvidenceReport paperRef={centerPaperRef} order={order} submitted={submitted}
+            photos={centerReport.photos} pageNumber={hasPhotoReport?3:2}/>
         )}
       </div>
     </div>,

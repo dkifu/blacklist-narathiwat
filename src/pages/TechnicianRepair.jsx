@@ -6,6 +6,7 @@ import { formatMemberPhone } from './Users'
 import CctvRepairPrint from './daily/CctvRepairPrint'
 // VSS_REPAIR_PHOTOS_V1
 import RepairPhotoPanel from './daily/RepairPhotoPanel'
+import CenterRepairEvidence from './daily/CenterRepairEvidence' // VSS_REPAIR_PHOTOS_V6
 
 // ขอบเขตการมองเห็นของช่าง (ตรวจสิทธิ์จริงซ้ำใน RLS)
 const TEAM_CENTERS = {
@@ -2759,11 +2760,28 @@ const openSavedPrint = async (order) => {
                   ))
                 )}
 
-                <RepairPhotoPanel
-                  key={current.id}
+                <section className="vss-ce-technician-section">
+                  <h4>หลักฐานการซ่อมจากช่าง</h4>
+                  <RepairPhotoPanel
+                    key={current.id}
+                    order={current}
+                    units={units}
+                    editable={canClose(current) || canEdit(current)}
+                  />
+                </section>
+                <CenterRepairEvidence
+                  key={'center-evidence-'+current.id}
                   order={current}
-                  units={units}
-                  editable={canClose(current) || canEdit(current)}
+                  editable={profile?.active !== false &&
+                    (isAdmin || (isCenter &&
+                    [1,2,4,7,8,9].includes(Number(profile?.center_id)) &&
+                    Number(current.center_id)===Number(profile?.center_id))) &&
+                    (OPEN_STATUSES.includes(current.status)||current.status==='closed')}
+                  deletable={profile?.active !== false &&
+                    (isAdmin || (isCenter &&
+                    [1,2,4,7,8,9].includes(Number(profile?.center_id)) &&
+                    Number(current.center_id)===Number(profile?.center_id))) &&
+                    (OPEN_STATUSES.includes(current.status)||['closed','cancelled'].includes(current.status))}
                 />
 
                 {current.status === 'closed' && (

@@ -23,7 +23,7 @@ async function readPhotos(id) {
     if(!data || data.length<200) return results
   }
 }
-export default function RepairPhotoPanel({order,units=[],editable=false}) {
+export default function RepairPhotoPanel({order,editable=false}) { // VSS_REPAIR_PHOTOS_V6
   const [photos,setPhotos]=useState([])
   const [urls,setUrls]=useState({})
   const [revision,setRevision]=useState(0)
@@ -38,7 +38,6 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
     phaseRef.current=next
     setPhaseState(next)
   }
-  const [unit,setUnit]=useState('')
   const [pending,setPending]=useState([])
   const [busy,setBusy]=useState(false)
   const [loading,setLoading]=useState(true)
@@ -119,14 +118,13 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
     if(!v||!v.videoWidth)throw new Error('รอกล้องพร้อมก่อนถ่ายภาพ')
     // Freeze this image's category BEFORE awaiting GPS or reverse geocoding.
     const shotPhase=phaseRef.current
-    const shotUnitId=unit||null
     const now=new Date().toISOString()
     const canvas=drawScaled(v,v.videoWidth,v.videoHeight)
     setCapturePhase(shotPhase)
     try{
       const fix=await currentRepairFix()
       if(!alive.current)return
-      await stage(canvas,{...fix,phase:shotPhase,unitId:shotUnitId,source:'camera',capturedAt:now,timeLabel:formatRepairTime(now)})
+      await stage(canvas,{...fix,phase:shotPhase,unitId:null,source:'camera',capturedAt:now,timeLabel:formatRepairTime(now)})
     }finally{
       if(alive.current)setCapturePhase(null)
     }
@@ -134,7 +132,6 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
   const acceptFiles=event=>{
     const files=Array.from(event.target.files||[])
     const uploadPhase=phaseRef.current
-    const uploadUnitId=unit||null
     event.target.value=''
     run(async()=>{
       if(files.length+pending.length>10)throw new Error('ตรวจสอบและบันทึกครั้งละไม่เกิน 10 ภาพ สามารถเพิ่มชุดถัดไปได้')
@@ -143,7 +140,7 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
         if(!alive.current)return
         try{
           const {canvas,meta}=await decodeRepairFile(file)
-          await stage(canvas,{phase:uploadPhase,unitId:uploadUnitId,source:'upload',...exifTime(meta),
+          await stage(canvas,{phase:uploadPhase,unitId:null,source:'upload',...exifTime(meta),
             latitude:meta.latitude??null,longitude:meta.longitude??null,accuracy:null})
         }catch(e){failed.push(file.name+': '+errText(e))}
       }
@@ -244,12 +241,6 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
       {phase==='after'&&<Check size={16}/>} หลังซ่อม
     </button>
   </div>
-  const siteControl=!!units.length&&<label className="vss-rp-site">จุดซ่อม
-    <select value={unit} onChange={e=>setUnit(e.target.value)} disabled={busy}>
-      <option value="">ทั้งใบงาน / ไม่ระบุ</option>
-      {units.map(u=><option key={u.id} value={u.id}>{u.unit_label||u.id}</option>)}
-    </select>
-  </label>
   return (
     <section className="vss-rp-photos">
       <div className="vss-rp-head">
@@ -262,7 +253,6 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
         {/* VSS_REPAIR_PHOTOS_V4 — the phase controls stay beside the shutter. */}
         {!camera&&<div className="vss-rp-capture-box">
           {phaseButtons}
-          {siteControl}
           <div className="vss-rp-capture-actions">
             <button className="vss-rp-camera-action" type="button" disabled={busy||loading||pending.length>=10} onClick={startCamera}>
               <Camera size={22}/> <span>ถ่ายภาพ</span>
@@ -274,7 +264,6 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
         </div>}
         <input ref={input} hidden type="file" accept="image/*" multiple onChange={acceptFiles}/>
         {camera&&<div className="vss-rp-camera vss-rp-live-camera">
-          {siteControl}
           <video ref={video} autoPlay muted playsInline/>
           {phaseButtons}
           <div className="vss-rp-live-label" aria-live="polite">
