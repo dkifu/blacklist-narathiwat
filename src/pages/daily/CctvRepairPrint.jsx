@@ -6,7 +6,7 @@ import './CctvRepairPrint.css'
 import RepairPhotoReport, { useSavedRepairPhotos } from './RepairPhotoReport'
 import { CenterEvidenceReport, useCenterEvidence } from './CenterRepairEvidence' // VSS_REPAIR_CENTER_EVIDENCE_V5
 import visionLogo from '../../assets/vision-logo.png'
-import { shareRepairReportLine } from './repairReportShare' // VSS_REPAIR_SHARE_V8
+import { shareRepairDesktopV10, prepareRepairMobileV10 } from './repairReportShareV10' // VSS_REPAIR_SHARE_V10
 
 
 
@@ -182,6 +182,9 @@ export default function CctvRepairPrint({
   const pageCount=1+Number(hasPhotoReport)+Number(hasCenterReport)
   const lineShareLock=useRef(false)
   const [lineProgress,setLineProgress]=useState('')
+  const [lineStatus,setLineStatus]=useState('')
+  const [mobileHandoff,setMobileHandoff]=useState(null)
+  const [mobileProgress,setMobileProgress]=useState('')
 
   const [loadingSavedOrder, setLoadingSavedOrder] = useState(false)
   const [savedOrderError, setSavedOrderError] = useState('')
@@ -384,27 +387,36 @@ const copyRepairImage = async (paper,page) => {
 }
 
 
-// VSS_REPAIR_SHARE_V8 — single click, same LIFF flow as CCTV Requests.
+// VSS_REPAIR_SHARE_V10 — desktop LIFF and mobile LIFF-app handoff, same Flex.
+const shareArgs = onProgress => ({
+  order,kinds:['order',...(hasPhotoReport?['technician']:[]),...(hasCenterReport?['center']:[])],
+  papers:getRepairPapers(),render:createRepairImage,onProgress,
+  pictureIds:[...photoReport.before.map(p=>['before',p.id,p.storage_path,p.width,p.height]),
+    ...photoReport.after.map(p=>['after',p.id,p.storage_path,p.width,p.height]),
+    ...centerReport.photos.map(p=>['center',p.id,p.storage_path,p.width,p.height])]
+})
 const shareRepairLine = async () => {
   if(imageBusy||lineShareLock.current)return
-  lineShareLock.current=true
-  setImageBusy(true)
+  lineShareLock.current=true;setImageBusy(true);setLineStatus('')
   setLineProgress('กำลังเชื่อมต่อ LINE...')
   try{
-    const result=await shareRepairReportLine({
-      order,kinds:['order',...(hasPhotoReport?['technician']:[]),...(hasCenterReport?['center']:[])],
-      papers:getRepairPapers(),render:createRepairImage,onProgress:setLineProgress
-    })
-    if(result==='success')window.alert('แชร์ LINE สำเร็จ')
+    const result=await shareRepairDesktopV10(shareArgs(setLineProgress))
+    if(result==='accepted')setLineStatus('LINE รับคำสั่งแชร์แล้ว กรุณาตรวจสอบในแชต')
   }catch(e){
-    const message=String(e?.message||e).replace(/https?:[^\s]+/g,'[URL]').slice(0,500)
-    window.alert('แชร์ LINE ไม่สำเร็จ: '+message)
-  }finally{
-    lineShareLock.current=false
-    setLineProgress('')
-    setImageBusy(false)
-  }
+    setLineStatus('แชร์ LINE ไม่สำเร็จ: '+String(e?.message||e).replace(/https?:[^\s]+/g,'[URL]').slice(0,500))
+  }finally{lineShareLock.current=false;setLineProgress('');setImageBusy(false)}
 }
+const prepareRepairMobile = async () => {
+  if(imageBusy||lineShareLock.current)return
+  lineShareLock.current=true;setImageBusy(true);setLineStatus('');setMobileHandoff(null)
+  try{
+    setMobileProgress('กำลังเตรียม Flex...')
+    const ready=await prepareRepairMobileV10(shareArgs(setMobileProgress))
+    setMobileHandoff(ready)
+  }catch(e){setLineStatus('แชร์ LINE มือถือไม่สำเร็จ: '+String(e?.message||e).replace(/https?:[^\s]+/g,'[URL]').slice(0,500))}
+  finally{lineShareLock.current=false;setMobileProgress('');setImageBusy(false)}
+}
+
 
   return createPortal(
     <div
@@ -460,8 +472,16 @@ const shareRepairLine = async () => {
           <div className="rp-v2-group rp-v2-export-group" aria-label="ส่งออกเอกสาร">
             <button type="button" className="rp-share-image-button" onClick={shareRepairLine}
               disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
-              <Share2 size={16}/> {lineProgress||'แชร์ LINE'}
+              <Share2 size={16}/> {lineProgress||'แชร์ LINE คอม'}
             </button>
+            {mobileHandoff?<a className="rp-share-image-button" href={mobileHandoff.url} referrerPolicy="no-referrer"
+              style={{display:'inline-flex',alignItems:'center',gap:6,textDecoration:'none',color:'#fff'}}
+              onClick={e=>{if(imageBusy||Date.now()>mobileHandoff.deadline){e.preventDefault();if(!imageBusy)setMobileHandoff(null)}}}>
+              <Share2 size={16}/> เปิด LINE มือถือ
+            </a>:<button type="button" className="rp-share-image-button" onClick={prepareRepairMobile}
+              disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
+              <Share2 size={16}/> {mobileProgress||'แชร์ LINE มือถือ'}
+            </button>}
             <button type="button" className="rp-save-image-button" onClick={saveRepairImagePng}
               disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
               <ImageDown size={16}/> {pageCount>1?'บันทึก ZIP':'บันทึก PNG'}
@@ -477,7 +497,7 @@ const shareRepairLine = async () => {
             <ExternalLink size={16}/> เปิดเบราว์เซอร์
           </a>
         </div>
-
+        {lineStatus&&<small role="status" style={{color:'#e2e8f0'}}>{lineStatus}</small>}
       </div>
 
       {/* =====================================
