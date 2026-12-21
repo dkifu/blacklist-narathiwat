@@ -1,5 +1,6 @@
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Download, Share2, Eye } from 'lucide-react' // VSS_REPAIR_WORKFLOW_V13
 import { supabase } from '../lib/supabase'
 import './TechnicianRepair.css'
 import { formatMemberPhone } from './Users'
@@ -177,15 +178,15 @@ const reportCellDate = value => value ? formatDate(value) : '—'
 
 const EMPTY_CENTER_IDS = []
 
-const INITIAL_FILTERS = {
+const initialRepairFilters = () => ({
   center: '',
   ticket: '',
   status: 'all',
-  period: 'all',
-  month: '',
+  period: 'month',
+  month: new Date(Date.now()+7*3600000).toISOString().slice(0,7),
   from: '',
   to: '',
-}
+})
 
 const equipmentBlank = name => ({
   name,
@@ -366,7 +367,7 @@ const serialAt = (value, index) =>
 const ticketLabel = o =>
   o?.ticket_no || `#${o?.id}`
 
-export default function TechnicianRepair({ profile }) {
+export default function TechnicianRepair({ profile, repairLink, onRepairLinkConsumed }) {
   const role = String(
     profile?.role || ''
   ).toLowerCase()
@@ -447,9 +448,11 @@ export default function TechnicianRepair({ profile }) {
   const [busyList, setBusyList] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [filters, setFilters] = useState(INITIAL_FILTERS)
+  const [filters, setFilters] = useState(initialRepairFilters)
   const [page, setPage] = useState(0)
   const [total, setTotal] = useState(0)
+  const [statusTotals,setStatusTotals]=useState(null)
+  const listRequest=useRef(0)
 
   const [modalOrder, setModalOrder] = useState(null)
   const [modalMode, setModalMode] = useState('close')
@@ -1055,6 +1058,7 @@ export default function TechnicianRepair({ profile }) {
     setFilters(old => ({
       ...old,
       [key]: value,
+      ...(key==='period'&&value==='month'&&!old.month?{month:initialRepairFilters().month}:{})
     }))
     setPage(0)
   }
@@ -1079,45 +1083,14 @@ export default function TechnicianRepair({ profile }) {
   }, [])
 
   const loadOrders = useCallback(async () => {
+    const request=++listRequest.current
     if (!authorized) {
-      setOrders([])
-      setTotal(0)
+      setOrders([]);setTotal(0);setStatusTotals(null)
       return
     }
-
-    setBusyList(true)
-    setError('')
-
+    setBusyList(true);setError('');setStatusTotals(null)
     try {
-      let query = supabase
-        .from('cctv_repair_orders')
-        .select(`
-          id,
-          ticket_no,
-          center_id,
-          center_name_snapshot,
-          team_code,
-          report_date,
-          submitted_at,
-          outage_date,
-          outage_time,
-          status,
-          created_at,
-          repair_problem_found,
-          repair_fix_method,
-          repair_down_count,
-          repair_usable_count,
-          repair_unusable_count,
-          repair_unusable_reason,
-          repair_completed_at,
-          repair_sla_exceeded,
-          repair_sla_reason,
-          technician_names,
-          technician_phone,
-          equipment_items
-        `, { count: 'exact' })
-        .neq('status', 'draft')
-
+      const applyFilters = query => {
       if (isTechnician) {
         query = query.in('center_id', scopeIds)
       }
@@ -1204,51 +1177,68 @@ export default function TechnicianRepair({ profile }) {
         }
       }
 
-      const { data, error: err, count } = await query
-        .order('submitted_at', {
-          ascending: false,
-          nullsFirst: false,
-        })
-        .order('id', { ascending: false })
-        .range(
-          page * PAGE_SIZE,
-          page * PAGE_SIZE + PAGE_SIZE - 1
-        )
-
-      if (err) throw err
-
-      const items = data || []
-
-      setOrders(items)
-      setTotal(count || 0)
-
-      setSelectedId(old =>
-        items.some(
-          x => String(x.id) === String(old)
-        )
-          ? old
-          : (items[0]?.id ?? null)
+        return query
+      }
+      const base=(columns,options)=>applyFilters(
+        supabase.from('cctv_repair_orders').select(columns,options).neq('status','draft')
       )
-    } catch (err) {
-      setOrders([])
-      setTotal(0)
-      setSelectedId(null)
-      setError(err.message || 'โหลดใบงานไม่สำเร็จ')
-    } finally {
-      setBusyList(false)
-    }
-  }, [
-    authorized,
-    isTechnician,
-    isCenter,
-    scopeIds,
-    profile?.center_id,
-    filters,
-    page,
-  ])
+      const itemsQuery=base(`
+          id,
+          ticket_no,
+          center_id,
+          center_name_snapshot,
+          team_code,
+          report_date,
+          submitted_at,
+          outage_date,
+          outage_time,
+          status,
+          created_at,
+          repair_problem_found,
+          repair_fix_method,
+          repair_down_count,
+          repair_usable_count,
+          repair_unusable_count,
+          repair_unusable_reason,
+          repair_completed_at,
+          repair_sla_exceeded,
+          repair_sla_reason,
+          technician_names,
+          technician_phone,
+          equipment_items
+        `,{count:'exact'})
+        .order('submitted_at',{ascending:false,nullsFirst:false})
+        .order('id',{ascending:false})
+        .range(page*PAGE_SIZE,page*PAGE_SIZE+PAGE_SIZE-1)
+      const countOf=status=>status==='open'
+        ?base('id',{count:'exact',head:true}).in('status',OPEN_STATUSES)
+        :base('id',{count:'exact',head:true}).eq('status',status)
+      const results=await Promise.all([
+        itemsQuery,
+        ...(filters.status==='all'?['open','closed','cancelled'].map(countOf):[])
+      ])
+      if(request!==listRequest.current)return
+      const {data,error:err,count}=results[0]
+      if(err)throw err
+      const items=data||[]
+      setOrders(items);setTotal(count||0)
+      if(filters.status==='all'){
+        if(results.slice(1).some(x=>x.error||x.count==null)){
+          setStatusTotals(null)
+          setError('โหลดจำนวนสถานะทั้งหมดไม่สำเร็จ กรุณากดโหลดใหม่')
+        }else setStatusTotals({open:results[1].count,closed:results[2].count,cancelled:results[3].count})
+      }else setStatusTotals({open:0,closed:0,cancelled:0,[filters.status]:count||0})
+      setSelectedId(old=>items.some(x=>String(x.id)===String(old))?old:(items[0]?.id??null))
+    }catch(err){
+      if(request!==listRequest.current)return
+      setOrders([]);setTotal(0);setStatusTotals(null);setSelectedId(null)
+      setError(err.message||'โหลดใบงานไม่สำเร็จ')
+    }finally{if(request===listRequest.current)setBusyList(false)}
+  },[authorized,isTechnician,isCenter,scopeIds,profile?.center_id,filters,page])
 
   useEffect(() => {
     loadOrders()
+    return ()=>{listRequest.current++}
   }, [loadOrders])
 
   useEffect(() => {
@@ -1425,57 +1415,46 @@ export default function TechnicianRepair({ profile }) {
   }
 
   
-const openSavedPrint = async (order) => {
-  if (
-    !order ||
-    !(
-      OPEN_STATUSES.includes(order.status) ||
-      order.status === 'closed'
-    ) ||
-    printBusy
-  ) return
+const fetchSavedPrint = useCallback(async (id)=>{
+  if(!authorized||!id)throw new Error('ไม่พบใบงานหรือไม่มีสิทธิ์เปิดดู')
+  let query=supabase.from('cctv_repair_orders').select('*').eq('id',id)
+  if(isTechnician)query=query.in('center_id',scopeIds)
+  if(isCenter)query=query.eq('center_id',Number(profile.center_id))
+  const orderResult=await query.single()
+  if(orderResult.error||!orderResult.data)throw new Error('ไม่พบใบงานหรือไม่มีสิทธิ์เปิดดู')
+  const order=orderResult.data
+  if(!OPEN_STATUSES.includes(order.status)&&order.status!=='closed')throw new Error('ใบงานนี้ไม่อยู่ในสถานะที่เปิดดูได้')
+  const unitsResult=await supabase.from('cctv_repair_order_units').select('*').eq('order_id',order.id)
+    .order('sort_order',{ascending:true,nullsFirst:false}).order('id')
+  if(unitsResult.error)throw unitsResult.error
+  return {order,units:unitsResult.data||[]}
+},[authorized,isTechnician,isCenter,scopeIds,profile?.center_id])
 
-  setPrintBusy(true)
-  setError('')
-
-  try {
-    const [orderResult, unitsResult] = await Promise.all([
-      supabase
-        .from('cctv_repair_orders')
-        .select('*')
-        .eq('id', order.id)
-        .single(),
-
-      supabase
-        .from('cctv_repair_order_units')
-        .select('*')
-        .eq('order_id', order.id)
-        .order('sort_order', { ascending: true, nullsFirst: false })
-        .order('id'),
-    ])
-
-    if (orderResult.error) throw orderResult.error
-    if (unitsResult.error) throw unitsResult.error
-
-    if (
-      !OPEN_STATUSES.includes(orderResult.data?.status) &&
-      orderResult.data?.status !== 'closed'
-    ) {
-      throw new Error('ใบงานนี้ไม่อยู่ในสถานะที่เปิดดูได้')
-    }
-
-    setPrintPreview({
-      order: orderResult.data,
-      units: unitsResult.data || [],
-    })
-  } catch (err) {
-    setError(
-      `เปิดใบงาน A4 ไม่สำเร็จ: ${err.message || 'เกิดข้อผิดพลาด'}`
-    )
-  } finally {
-    setPrintBusy(false)
-  }
+const openSavedPrint = async (order,action='view') => {
+  if(!order||printBusy||printPreview||!authorized||(!OPEN_STATUSES.includes(order.status)&&order.status!=='closed'))return
+  setPrintBusy(true);setError('')
+  try{
+    const result=await fetchSavedPrint(order.id)
+    setPrintPreview({...result,action})
+  }catch(err){setError('เปิดใบงาน A4 ไม่สำเร็จ: '+(err.message||'เกิดข้อผิดพลาด'))}
+  finally{setPrintBusy(false)}
 }
+
+const [repairLinkError,setRepairLinkError]=useState('')
+useEffect(()=>{
+  if(!repairLink)return
+  let live=true
+  setRepairView('orders');setPrintBusy(true);setRepairLinkError('')
+  ;(async()=>{
+    try{
+      const result=await fetchSavedPrint(repairLink.orderId)
+      if(live)setPrintPreview({...result,action:'view'})
+    }catch(err){if(live)setRepairLinkError(err.message||'เปิดใบงานจาก LINE ไม่สำเร็จ')}
+    finally{if(live){setPrintBusy(false);onRepairLinkConsumed?.()}}
+  })()
+  return ()=>{live=false}
+},[repairLink,fetchSavedPrint,onRepairLinkConsumed])
+
 
 
   const openModal = async (
@@ -2273,43 +2252,9 @@ const openSavedPrint = async (order) => {
           <>
 
         <div className="tech-stats">
-          <div className="tech-panel">
-            <span>ใบงานที่ค้นพบ</span>
-            <strong>{total}</strong>
-          </div>
-
-          <div className="tech-panel">
-            <span>ยังไม่ปิด (หน้านี้)</span>
-            <strong>
-              {
-                orders.filter(x =>
-                  OPEN_STATUSES.includes(x.status)
-                ).length
-              }
-            </strong>
-          </div>
-
-          <div className="tech-panel">
-            <span>ปิดแล้ว (หน้านี้)</span>
-            <strong>
-              {
-                orders.filter(
-                  x => x.status === 'closed'
-                ).length
-              }
-            </strong>
-          </div>
-
-          <div className="tech-panel">
-            <span>ยกเลิก (หน้านี้)</span>
-            <strong>
-              {
-                orders.filter(
-                  x => x.status === 'cancelled'
-                ).length
-              }
-            </strong>
-          </div>
+          {[['ใบงานที่ค้นพบ',busyList?'…':total],['ยังไม่ปิด',statusTotals?.open??'—'],['ปิดแล้ว',statusTotals?.closed??'—'],['ยกเลิก',statusTotals?.cancelled??'—']].map(([label,n])=>
+            <div className="tech-panel" key={label}><span>{label}</span><strong>{n}</strong></div>
+          )}
         </div>
 
         {error && (
@@ -2317,6 +2262,8 @@ const openSavedPrint = async (order) => {
             {error}
           </div>
         )}
+
+        {repairLinkError&&<div className="tech-error" role="alert">{repairLinkError}</div>}
 
         {notice && (
           <div className="tech-success" role="status">
@@ -2467,7 +2414,7 @@ const openSavedPrint = async (order) => {
             <button
               type="button"
               onClick={() => {
-                setFilters(INITIAL_FILTERS)
+                setFilters(initialRepairFilters())
                 setPage(0)
               }}
             >
@@ -2635,14 +2582,11 @@ const openSavedPrint = async (order) => {
 
                 <div className="tech-detail-actions">
                   {(OPEN_STATUSES.includes(current.status) || current.status === 'closed') && (
-                    <button
-                      type="button"
-                      className="tech-print-button"
-                      disabled={printBusy}
-                      onClick={() => openSavedPrint(current)}
-                    >
-                      {printBusy ? 'กำลังโหลด...' : 'ดูใบงาน A4'}
-                    </button>
+                    <>
+                      <button type="button" className="tech-print-button tech-v13-pdf" disabled={printBusy||!!printPreview} onClick={()=>openSavedPrint(current,'pdf')}><Download size={16}/> ดาวน์โหลด PDF</button>
+                      <button type="button" className="tech-print-button tech-v13-line" disabled={printBusy||!!printPreview} onClick={()=>openSavedPrint(current,'line')}><Share2 size={16}/> แชร์ LINE คอม</button>
+                      <button type="button" className="tech-print-button tech-v13-view" disabled={printBusy||!!printPreview} onClick={()=>openSavedPrint(current)}><Eye size={16}/> {printBusy?'กำลังโหลด...':'ดูใบงาน A4'}</button>
+                    </>
                   )}
 
                   <span>
@@ -2924,8 +2868,10 @@ const openSavedPrint = async (order) => {
       
       {printPreview && (
         <CctvRepairPrint
+          key={printPreview.order.id+':'+printPreview.action}
           order={printPreview.order}
           units={printPreview.units}
+          initialAction={printPreview.action}
           onClose={() => setPrintPreview(null)}
         />
       )}

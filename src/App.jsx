@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { readCctvCaseLink, clearCctvCaseLink } from './lib/cctvCaseLink'
+import { readRepairOrderLink, clearRepairOrderLink } from './lib/repairOrderLink' // VSS_REPAIR_WORKFLOW_V13
 import { supabase } from './lib/supabase'
 import './App.css'
 import AddVehicle from './pages/AddVehicle'
@@ -36,7 +37,12 @@ function App() {
 
   // CCTV_LINE_DEEP_LINK_V1: retain the requested case during normal VSS login.
   const [caseLink, setCaseLink] = useState(() => readCctvCaseLink(window.location.href))
-  const [currentPage, setCurrentPage] = useState(() => caseLink ? 'dailyReport' : 'dashboard')
+  const [repairLink, setRepairLink] = useState(() => readRepairOrderLink(window.location.href))
+  const [currentPage, setCurrentPage] = useState(() => repairLink ? 'technicianRepair' : caseLink ? 'dailyReport' : 'dashboard')
+  const consumeRepairLink = useCallback(() => {
+    clearRepairOrderLink()
+    setRepairLink(null)
+  }, [])
   const consumeCaseLink = useCallback(() => {
     clearCctvCaseLink()
     setCaseLink(null)
@@ -577,14 +583,19 @@ function App() {
 
             
             
-            {(
+            {repairLink && !(isTechnician || canUseAdminPages || isCenter) ? (
+              <div role="alert" style={{padding:20}}>
+                บัญชีนี้ไม่มีสิทธิ์เปิดใบแจ้งซ่อม
+                <button type="button" onClick={()=>{consumeRepairLink();setCurrentPage('dashboard')}}>กลับหน้าหลัก</button>
+              </div>
+            ) : (
               isTechnician ||
               (
                 currentPage === 'technicianRepair' &&
                 (canUseAdminPages || isCenter)
               )
             ) ? (
-              <TechnicianRepair profile={profile} />
+              <TechnicianRepair key={profile?.id} profile={profile} repairLink={repairLink} onRepairLinkConsumed={consumeRepairLink} />
             ) : currentPage === 'addVehicle' ? (
 
 

@@ -166,6 +166,7 @@ export default function CctvRepairPrint({
   order: initialOrder,
   units = [],
   onClose,
+  initialAction='view', // VSS_REPAIR_WORKFLOW_V13
 }) {
   const [savedOrder, setSavedOrder] = useState(null)
   
@@ -174,6 +175,8 @@ export default function CctvRepairPrint({
   const photoReport = useSavedRepairPhotos(initialOrder?.id, initialOrder?.status)
   const hasPhotoReport = photoReport.before.length > 0 && photoReport.after.length > 0 // VSS_REPAIR_PHOTOS_V3
   const [imageBusy, setImageBusy] = useState(false)
+  const initialActionStarted=useRef(false)
+  const [pdfProgress,setPdfProgress]=useState('')
   const centerPaperRef=useRef(null)
   const centerReport=useCenterEvidence(initialOrder?.id,initialOrder?.status)
   const hasCenterReport=centerReport.photos.length>0
@@ -251,9 +254,7 @@ export default function CctvRepairPrint({
     savedOrder &&
     String(savedOrder.id) === String(initialOrder?.id)
       ? { ...initialOrder, ...savedOrder }
-      : initialOrder
-
-  if (!order) return null
+      : (initialOrder||{})
 
   const isClosed = order.status === 'closed'
 
@@ -369,6 +370,25 @@ const saveRepairImagePng = async () => {
   }catch(error){window.alert('บันทึกรูปไม่สำเร็จ: '+error.message)}
   finally{setImageBusy(false)}
 }
+const downloadRepairPdf = async () => {
+  if(imageBusy||lineShareLock.current)return
+  initialActionStarted.current=true
+  lineShareLock.current=true;setImageBusy(true);setLineStatus('')
+  try{
+    const papers=getRepairPapers()
+    const {jsPDF}=await import('jspdf')
+    const pdf=new jsPDF({orientation:'portrait',unit:'mm',format:'a4',compress:true})
+    for(let i=0;i<papers.length;i++){
+      setPdfProgress('กำลังสร้าง PDF '+(i+1)+'/'+papers.length)
+      const blob=await createRepairImage(papers[i])
+      if(i)pdf.addPage('a4','portrait')
+      pdf.addImage(new Uint8Array(await blob.arrayBuffer()),'PNG',0,0,210,297,undefined,'FAST')
+    }
+    pdf.save('CCTV-Repair-'+safeTicket()+'.pdf')
+    setLineStatus('สร้างไฟล์ PDF แล้ว')
+  }catch(e){setLineStatus('ดาวน์โหลด PDF ไม่สำเร็จ: '+(e?.message||'เกิดข้อผิดพลาด'))}
+  finally{lineShareLock.current=false;setImageBusy(false);setPdfProgress('')}
+}
 const copyRepairImage = async (paper,page) => {
   if(imageBusy)return
   if(!navigator.clipboard?.write||typeof ClipboardItem==='undefined'){
@@ -395,6 +415,7 @@ const shareArgs = onProgress => ({
 })
 const shareRepairLine = async () => {
   if(imageBusy||lineShareLock.current)return
+  initialActionStarted.current=true
   lineShareLock.current=true;setImageBusy(true);setLineStatus('')
   setLineProgress('กำลังเชื่อมต่อ LINE...')
   try{
@@ -406,6 +427,17 @@ const shareRepairLine = async () => {
   }finally{lineShareLock.current=false;setLineProgress('');setImageBusy(false)}
 }
 
+  // Auto-run only once after the ordinary saved report and all evidence have loaded.
+  useEffect(()=>{
+    if(!initialOrder||initialActionStarted.current||!['pdf','line'].includes(initialAction)
+      ||imageBusy||reportLoading||reportError||loadingSavedOrder||(isClosed&&(!savedOrder||savedOrderError)))return
+    if(!paperRef.current||(hasPhotoReport&&!photoPaperRef.current)||(hasCenterReport&&!centerPaperRef.current))return
+    initialActionStarted.current=true
+    if(initialAction==='pdf')void downloadRepairPdf()
+    else void shareRepairLine()
+  })
+
+  if(!initialOrder)return null
   return createPortal(
     <div
       className="rp-overlay"
@@ -465,6 +497,10 @@ const shareRepairLine = async () => {
             <button type="button" className="rp-save-image-button" onClick={saveRepairImagePng}
               disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
               <ImageDown size={16}/> {pageCount>1?'บันทึก ZIP':'บันทึก PNG'}
+            </button>
+            <button type="button" className="rp-print-button" onClick={downloadRepairPdf}
+              disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
+              <ImageDown size={16}/> {pdfProgress||'ดาวน์โหลด PDF'}
             </button>
             <button type="button" className="rp-print-button" onClick={exportOnePagePdf}
               disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>

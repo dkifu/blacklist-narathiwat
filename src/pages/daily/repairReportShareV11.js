@@ -1,5 +1,6 @@
 // VSS_REPAIR_SHARE_V11: desktop LINE, JPEG only.
 import liff from '@line/liff'
+import { buildRepairOrderLink } from '../../lib/repairOrderLink' // VSS_REPAIR_WORKFLOW_V13
 import {supabase} from '../../lib/supabase'
 import {SHARE_BUCKET,validateSignedUrl,revokeShare,fmtShareDate} from './repairReportShare'
 
@@ -158,7 +159,11 @@ export function buildRepairFlexV11(order,snapshot){
   header:{type:'box',layout:'horizontal',backgroundColor:'#172C45',paddingAll:'16px',spacing:'md',contents:[
    {type:'box',layout:'vertical',flex:6,spacing:'xs',contents:[tx(label,{color:'#A5C9EE',size:'xs'}),tx('ใบแจ้งซ่อม CCTV',{color:'#FFFFFF',weight:'bold',size:'sm'})]},
    {type:'box',layout:'vertical',flex:4,spacing:'xs',contents:[tx(ticket,{size:'xs',color:'#FFFFFF',align:'end',weight:'bold'}),tx(center,{size:'xs',color:'#FFFFFF',align:'end',weight:'bold'})]}
-  ]},body:{type:'box',layout:'vertical',spacing:'sm',contents:body}
+  ]},body:{type:'box',layout:'vertical',spacing:'sm',contents:body},
+  footer:{type:'box',layout:'vertical',spacing:'sm',contents:[
+   {type:'button',style:'primary',color:'#235D9B',height:'sm',action:{type:'uri',label:'เปิดใบงานในระบบ',uri:buildRepairOrderLink(order.id)}},
+   tx('เข้าสู่ระบบตามสิทธิ์ของบัญชี',{size:'xxs',color:'#64748B',align:'center'})
+  ]}
  }}
 }
 

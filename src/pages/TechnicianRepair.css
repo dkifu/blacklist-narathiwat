@@ -1147,3 +1147,14 @@
   margin-top: 4px;
   cursor: help;
 }
+/* VSS_REPAIR_WORKFLOW_V13 */
+.tech-detail-actions>.tech-print-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:39px;font-size:13px;font-weight:800;color:#fff;white-space:nowrap}
+.tech-detail-actions>.tech-v13-pdf{background:#A32648;border-color:#E77994}
+.tech-detail-actions>.tech-v13-line{background:#147B4E;border-color:#51C890}
+.tech-detail-actions>.tech-v13-view{background:#235D9B;border-color:#69A9E9}
+.tech-detail-actions>.tech-print-button:hover:not(:disabled){filter:brightness(1.17)}
+.tech-detail-actions>.tech-v13-pdf:hover:not(:disabled){background:#A32648}
+.tech-detail-actions>.tech-v13-line:hover:not(:disabled){background:#147B4E}
+.tech-detail-actions>.tech-v13-view:hover:not(:disabled){background:#235D9B}
+@media(max-width:640px){.tech-detail-head{flex-wrap:wrap}.tech-detail-actions{justify-content:flex-start;gap:7px}.tech-detail-actions>.tech-print-button{flex:1 1 auto}}
+
