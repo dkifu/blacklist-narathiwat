@@ -1,0 +1,23 @@
+/* VSS_REPAIR_PHOTOS_V1 */
+.vss-rp-photos{padding:12px;margin:12px 0;border:1px solid #63728766;border-radius:10px;display:grid;gap:12px;min-width:0}
+.vss-rp-photos h4,.vss-rp-photos h5{margin:0 0 6px;color:inherit}
+.vss-rp-head,.vss-rp-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between}
+.vss-rp-controls{justify-content:flex-start}
+.vss-rp-controls label{display:flex;align-items:center;gap:6px;font-size:13px;flex-wrap:wrap}
+.vss-rp-photos button,.vss-rp-photos select,.vss-rp-photos input:not([type=radio]){font:inherit;max-width:100%;border:1px solid #77869a88;border-radius:6px;padding:8px;background:transparent;color:inherit;min-width:0}
+.vss-rp-photos select option{background:#182635;color:#fff}
+.vss-rp-photos button{cursor:pointer}
+.vss-rp-photos button:disabled{opacity:.55;cursor:not-allowed}
+.vss-rp-camera{display:grid;gap:6px}.vss-rp-camera video{width:100%;max-height:52vh;background:#000;object-fit:contain}
+.vss-rp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:8px}
+.vss-rp-card{border:1px solid #70809466;border-radius:7px;padding:6px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.vss-rp-card img{display:block;width:100%;height:160px;object-fit:contain;background:#0c1420;border-radius:4px}
+.vss-rp-card.is-selected{outline:2px solid #2bb77b;outline-offset:-2px}
+.vss-rp-card small{overflow-wrap:anywhere}
+.vss-rp-card a{display:block}
+.vss-rp-selection{display:grid;gap:8px;padding:10px;border:1px solid #70809466;border-radius:8px}
+.vss-rp-photos .vss-rp-primary{background:#186a49;color:#fff;border-color:#22885d;font-weight:600}
+.vss-rp-error{color:#fecaca;background:#7f1d1d;padding:7px;border-radius:5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.vss-rp-notice{color:#d1fae5;background:#14532d;padding:7px;border-radius:5px}
+.vss-rp-warn{color:#f59e0b}
+@media(max-width:600px){.vss-rp-card img{height:130px}.vss-rp-photos{padding:8px}.vss-rp-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

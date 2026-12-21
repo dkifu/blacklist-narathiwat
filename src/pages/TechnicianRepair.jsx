@@ -4,6 +4,8 @@ import { supabase } from '../lib/supabase'
 import './TechnicianRepair.css'
 import { formatMemberPhone } from './Users'
 import CctvRepairPrint from './daily/CctvRepairPrint'
+// VSS_REPAIR_PHOTOS_V1
+import RepairPhotoPanel from './daily/RepairPhotoPanel'
 
 // ขอบเขตการมองเห็นของช่าง (ตรวจสิทธิ์จริงซ้ำใน RLS)
 const TEAM_CENTERS = {
@@ -2756,6 +2758,13 @@ const openSavedPrint = async (order) => {
                     </div>
                   ))
                 )}
+
+                <RepairPhotoPanel
+                  key={current.id}
+                  order={current}
+                  units={units}
+                  editable={canClose(current) || canEdit(current)}
+                />
 
                 {current.status === 'closed' && (
                   <section className="tech-closed-summary">

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Printer, X, Copy, Share2, ImageDown, ExternalLink } from 'lucide-react'
 import './CctvRepairPrint.css'
+// VSS_REPAIR_PHOTOS_V1
+import RepairPhotoReport, { useSavedRepairPhotos } from './RepairPhotoReport'
 import visionLogo from '../../assets/vision-logo.png'
 
 
@@ -166,6 +168,9 @@ export default function CctvRepairPrint({
   const [savedOrder, setSavedOrder] = useState(null)
   
   const paperRef = useRef(null)
+  const photoPaperRef = useRef(null)
+  const photoReport = useSavedRepairPhotos(initialOrder?.id, initialOrder?.status)
+  const hasPhotoReport = photoReport.before.length > 0 && photoReport.before.length === photoReport.after.length
   const [imageBusy, setImageBusy] = useState(false)
 
   const [loadingSavedOrder, setLoadingSavedOrder] = useState(false)
@@ -314,149 +319,75 @@ export default function CctvRepairPrint({
 
 
 
-/* CCTV_REPAIR_IMAGE_SHARE_V1 */
-
-const createRepairImage = async () => {
-  if (!paperRef.current) {
-    throw new Error('ไม่พบเอกสารใบแจ้งซ่อม')
-  }
-
+// VSS_REPAIR_PHOTOS_V1 — export each A4 paper separately.
+const createRepairImage = async (paper) => {
+  if (!paper) throw new Error('ไม่พบเอกสารใบแจ้งซ่อม')
   const { default: html2canvas } = await import('html2canvas')
-
-  if (document.fonts?.ready) {
-    await document.fonts.ready
-  }
-
-  await Promise.all(
-    [...paperRef.current.querySelectorAll('img')].map(
-      img => img.decode?.().catch(() => {})
-    )
-  )
-
-  const canvas = await html2canvas(paperRef.current, {
-    scale: 2,
-    backgroundColor: '#ffffff',
-    useCORS: true,
-    logging: false,
+  if (document.fonts?.ready) await document.fonts.ready
+  await Promise.all([...paper.querySelectorAll('img')].map(img => img.decode?.()))
+  const canvas = await html2canvas(paper, {
+    scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false,
   })
-
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(blob => {
-      if (blob) resolve(blob)
-      else reject(new Error('สร้างภาพใบงานไม่สำเร็จ'))
-    }, 'image/png')
-  })
+  return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('สร้างภาพใบงานไม่สำเร็จ')),'image/png'))
 }
-
-/* บันทึกใบแจ้งซ่อมเป็น PNG */
-
+const getRepairPapers = () => {
+  if (photoReport.loading) throw new Error('กำลังโหลดภาพรายงาน')
+  if (photoReport.error) throw new Error(photoReport.error)
+  if (!paperRef.current || (hasPhotoReport && !photoPaperRef.current)) throw new Error('ไม่พบหน้ารายงาน')
+  return hasPhotoReport ? [paperRef.current,photoPaperRef.current] : [paperRef.current]
+}
+const safeTicket = () => String(order.ticket_no || 'CCTV').replace(/[^a-zA-Z0-9_-]/g,'_')
 const saveRepairImagePng = async () => {
-  if (imageBusy) return
-
+  if(imageBusy)return
   setImageBusy(true)
-
   try {
-    const blob = await createRepairImage()
-
-    const ticket = String(order.ticket_no || 'CCTV')
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
-
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-
-    anchor.href = url
-    anchor.download = `CCTV-Repair-${ticket}.png`
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-
-    setTimeout(() => {
-      URL.revokeObjectURL(url)
-    }, 1500)
-
-    window.alert('เริ่มบันทึกรูป PNG แล้ว')
-  } catch (error) {
-    window.alert(`บันทึกรูปไม่สำเร็จ: ${error.message}`)
-  } finally {
-    setImageBusy(false)
-  }
+    const blobs=await Promise.all(getRepairPapers().map(createRepairImage))
+    let blob=blobs[0],name=`CCTV-Repair-${safeTicket()}.png`
+    if(blobs.length>1){
+      const {default:JSZip}=await import('jszip')
+      const zip=new JSZip()
+      blobs.forEach((b,i)=>zip.file(`CCTV-Repair-${safeTicket()}-page-${i+1}.png`,b))
+      blob=await zip.generateAsync({type:'blob'})
+      name=`CCTV-Repair-${safeTicket()}.zip`
+    }
+    const url=URL.createObjectURL(blob),a=document.createElement('a')
+    a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove()
+    setTimeout(()=>URL.revokeObjectURL(url),1500)
+  }catch(error){window.alert('บันทึกรูปไม่สำเร็จ: '+error.message)}
+  finally{setImageBusy(false)}
 }
-
-
 const copyRepairImage = async () => {
-  if (imageBusy) return
-
-  if (!navigator.clipboard?.write ||
-      typeof ClipboardItem === 'undefined') {
-    window.alert('เบราว์เซอร์นี้ไม่รองรับการคัดลอกรูป')
-    return
+  if(imageBusy)return
+  if(!navigator.clipboard?.write||typeof ClipboardItem==='undefined'){
+    window.alert('เบราว์เซอร์นี้ไม่รองรับการคัดลอกรูป');return
   }
-
   setImageBusy(true)
-
   try {
-    const pngPromise = createRepairImage()
-
-    await navigator.clipboard.write([
-      new ClipboardItem({
-        'image/png': pngPromise,
-      }),
-    ])
-
-    window.alert(
-      'คัดลอกรูปใบงานสำเร็จ เปิด LINE แล้วกด Ctrl+V ได้เลย'
-    )
-  } catch (error) {
-    window.alert(`คัดลอกไม่สำเร็จ: ${error.message}`)
-  } finally {
-    setImageBusy(false)
-  }
+    const pages=getRepairPapers()
+    // Experimental: request two independent image/png ClipboardItems in one call.
+    // Do NOT silently merge or copy only page one on failure.
+    const jobs=pages.map(createRepairImage)
+    // If the clipboard rejects multiple items synchronously, consume rendering rejections too.
+    jobs.forEach(job=>job.catch(()=>{}))
+    await navigator.clipboard.write(jobs.map(job=>new ClipboardItem({'image/png':job})))
+    window.alert(pages.length===2
+      ? 'ส่งคำสั่งคัดลอก 2 ภาพแยกแล้ว กรุณาวางใน LINE และตรวจสอบว่าครบทั้ง 2 หน้า (ขึ้นอยู่กับระบบ Clipboard/LINE)'
+      : 'คัดลอกรูปใบงานสำเร็จ เปิด LINE แล้วกด Ctrl+V ได้เลย')
+  }catch(error){window.alert('คัดลอกไม่สำเร็จ: '+error.message+' | ยังไม่ได้รวมภาพหรือเปลี่ยนเป็นวิธีอื่น')}
+  finally{setImageBusy(false)}
 }
-
 const shareRepairImage = async () => {
-  if (imageBusy) return
-
-  if (typeof navigator.share !== 'function') {
-    window.alert(
-      'เบราว์เซอร์นี้ไม่รองรับการแชร์ไฟล์โดยตรง กรุณาใช้ปุ่มคัดลอกรูปแทน'
-    )
-    return
-  }
-
+  if(imageBusy)return
+  if(typeof navigator.share!=='function'){window.alert('เบราว์เซอร์นี้ไม่รองรับ Web Share กรุณาลองคัดลอกหรือบันทึกรูป');return}
   setImageBusy(true)
-
-  try {
-    const blob = await createRepairImage()
-
-    const ticket = String(order.ticket_no || 'CCTV')
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
-
-    const file = new File(
-      [blob],
-      `CCTV-Repair-${ticket}.png`,
-      { type: 'image/png' }
-    )
-
-    if (navigator.canShare &&
-        !navigator.canShare({ files: [file] })) {
-      throw new Error('อุปกรณ์นี้ไม่รองรับการแชร์ไฟล์ภาพ')
-    }
-
-    await navigator.share({
-      files: [file],
-      title: `ใบแจ้งซ่อม CCTV ${order.ticket_no || ''}`,
-    })
-  } catch (error) {
-    if (error.name !== 'AbortError') {
-      window.alert(
-        `แชร์รูปไม่สำเร็จ: ${error.message}\nกรุณาใช้ปุ่มคัดลอกรูปแทน`
-      )
-    }
-  } finally {
-    setImageBusy(false)
-  }
+  try{
+    const blobs=await Promise.all(getRepairPapers().map(createRepairImage))
+    const files=blobs.map((blob,i)=>new File([blob],`CCTV-Repair-${safeTicket()}-page-${i+1}.png`,{type:'image/png'}))
+    if(navigator.canShare&&!navigator.canShare({files}))throw new Error('อุปกรณ์นี้ไม่รองรับการแชร์ไฟล์ชุดนี้')
+    await navigator.share({files,title:`ใบแจ้งซ่อม CCTV ${order.ticket_no||''}`})
+  }catch(error){if(error.name!=='AbortError')window.alert('แชร์ไม่สำเร็จ: '+error.message)}
+  finally{setImageBusy(false)}
 }
-
 
 
   return createPortal(
@@ -475,7 +406,11 @@ const shareRepairImage = async () => {
           <strong>พรีวิวใบแจ้งซ่อม A4</strong>
 
           <small>
-            {savedOrderError
+            {photoReport.error
+              ? `โหลดภาพรายงานไม่สำเร็จ: ${photoReport.error}`
+              : photoReport.loading
+                ? 'กำลังโหลดภาพประกอบรายงาน...'
+                : savedOrderError
               ? `โหลดผลซ่อมไม่สำเร็จ: ${savedOrderError}`
               : loadingSavedOrder
                 ? 'กำลังโหลดผลซ่อมล่าสุด...'
@@ -506,13 +441,13 @@ const shareRepairImage = async () => {
           className="rp-copy-image-button"
           onClick={copyRepairImage}
           disabled={
-            imageBusy ||
+            imageBusy || photoReport.loading || !!photoReport.error ||
             loadingSavedOrder ||
             (isClosed && (!savedOrder || !!savedOrderError))
           }
         >
           <Copy size={17} />
-          {imageBusy ? 'กำลังสร้างรูป...' : 'คัดลอกรูปใบงาน'}
+          {imageBusy ? 'กำลังสร้างรูป...' : hasPhotoReport ? 'คัดลอก 2 ภาพแยก (ทดลอง)' : 'คัดลอกรูปใบงาน'}
         </button>
 
         <button
@@ -520,7 +455,7 @@ const shareRepairImage = async () => {
           className="rp-share-image-button"
           onClick={shareRepairImage}
           disabled={
-            imageBusy ||
+            imageBusy || photoReport.loading || !!photoReport.error ||
             loadingSavedOrder ||
             (isClosed && (!savedOrder || !!savedOrderError))
           }
@@ -534,13 +469,13 @@ const shareRepairImage = async () => {
           className="rp-save-image-button"
           onClick={saveRepairImagePng}
           disabled={
-            imageBusy ||
+            imageBusy || photoReport.loading || !!photoReport.error ||
             loadingSavedOrder ||
             (isClosed && (!savedOrder || !!savedOrderError))
           }
         >
           <ImageDown size={17} />
-          บันทึกรูป PNG
+          {hasPhotoReport ? 'บันทึก 2 PNG (ZIP)' : 'บันทึกรูป PNG'}
         </button>
           
           
@@ -548,7 +483,7 @@ const shareRepairImage = async () => {
           type="button"
           className="rp-print-button"
           onClick={exportOnePagePdf}
-          disabled={loadingSavedOrder || (isClosed && (!savedOrder || !!savedOrderError))}
+          disabled={imageBusy || photoReport.loading || !!photoReport.error || loadingSavedOrder || (isClosed && (!savedOrder || !!savedOrderError))}
         >
           <Printer size={17} />
           พิมพ์ / บันทึก PDF คมชัด
@@ -1057,6 +992,10 @@ const shareRepairImage = async () => {
 
 
         </article>
+        {hasPhotoReport && !photoReport.loading && !photoReport.error && (
+          <RepairPhotoReport paperRef={photoPaperRef} order={order} submitted={submitted}
+            before={photoReport.before} after={photoReport.after} />
+        )}
       </div>
     </div>,
     document.body

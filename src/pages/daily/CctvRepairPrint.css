@@ -1064,3 +1064,40 @@
   text-decoration: none;
   white-space: nowrap;
 }
+
+/* VSS_REPAIR_PHOTOS_V1 — second page only; existing first page unchanged */
+.rp-paper.rp-repair-photo-report{
+  box-sizing:border-box;
+  width:210mm;
+  height:297mm;
+  min-height:297mm;
+  max-height:297mm;
+  margin:16px auto 0;
+  padding:10mm;
+  overflow:hidden;
+}
+.rp-repair-photo-report .rp-doc-header,.rp-repair-photo-report .rp-section-title{flex:none}
+.rp-photo-layout{display:grid;flex:1 1 0;min-width:0;min-height:0;gap:2mm}
+.rp-photo-group{min-width:0;min-height:0;display:flex;flex-direction:column;gap:1mm}
+.rp-photo-group h3{margin:0;padding:1mm 2mm;background:#edf1f5;border:1px solid #cbd5e1;color:#172033;font-size:11px;line-height:15px;text-align:center;flex:none}
+.rp-photo-group-images{display:grid;gap:2mm;flex:1 1 0;min-height:0;min-width:0}
+.rp-photo-cell{display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;overflow:hidden}
+.rp-photo-cell img{display:block;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;object-position:center}
+.rp-photo-page-number{color:#64748b;font-size:10px;flex:none;text-align:right;margin-top:2mm}
+@media print{
+  .rp-paper.rp-repair-photo-report{
+    box-sizing:border-box!important;
+    width:210mm!important;
+    height:297mm!important;
+    min-height:297mm!important;
+    max-height:297mm!important;
+    margin:0!important;
+    padding:10mm!important;
+    break-before:page;
+    page-break-before:always;
+    break-inside:avoid;
+    page-break-inside:avoid;
+  }
+  .rp-photo-group h3,.rp-photo-cell img{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+}
+
