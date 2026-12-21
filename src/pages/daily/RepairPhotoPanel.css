@@ -44,3 +44,11 @@
 .vss-rp-card button[aria-pressed="true"]{background:#145b42;border-color:#34d399;color:#fff}
 @media(max-width:600px){.vss-rp-capture-box{padding:9px}.vss-rp-photos .vss-rp-capture-actions button{flex-direction:column;gap:5px;min-height:68px}.vss-rp-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
+/* VSS_REPAIR_PHOTOS_V3 — auto selection, retryable deletion and continuous shutter */
+.vss-rp-photos .vss-rp-delete-photo{color:#fecaca;border:1px solid #aa4c55;background:#522733;font-weight:600}
+.vss-rp-photos .vss-rp-delete-photo:hover:not(:disabled){background:#842e3a}
+.vss-rp-live-label{text-align:center;color:#93c5fd;font-weight:600;font-size:13px}
+.vss-rp-report-ready,.vss-rp-auto-tag{color:#86efac;font-weight:600}
+.vss-rp-auto-tag{display:flex;align-items:center;gap:5px}
+.vss-rp-selection-counts{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:#cbd5e1}
+

@@ -14,12 +14,16 @@ export function useSavedRepairPhotos(orderId, status) {
     if(!orderId||status==='draft') return ()=>{live=false;clean()}
     async function load(){
       try{
-        const {data:report,error}=await supabase.from('cctv_repair_photo_reports').select('before_ids,after_ids').eq('order_id',orderId).maybeSingle()
+        const {data:report,error}=await supabase.from('cctv_repair_photo_reports').select('before_ids,after_ids,waiting_for_new_photo').eq('order_id',orderId).maybeSingle()
         if(error)throw error
         if(!live)return
         if(!report){setState({orderId,loading:false,error:'',before:[],after:[]});return}
         const before=report.before_ids||[],after=report.after_ids||[]
-        if(![1,2].includes(before.length)||before.length!==after.length||new Set([...before,...after]).size!==before.length+after.length)
+        // VSS_REPAIR_PHOTOS_V3: partial or blocked selection is a normal one-page report.
+        if(report.waiting_for_new_photo || !before.length || !after.length){
+          setState({orderId,loading:false,error:'',before:[],after:[]});return
+        }
+        if(![1,2].includes(before.length)||![1,2].includes(after.length)||new Set([...before,...after]).size!==before.length+after.length)
           throw new Error('การเลือกภาพรายงานไม่ถูกต้อง')
         const {data:rows,error:rowsError}=await supabase.from('cctv_repair_photos').select('id,phase,storage_path,width,height').eq('order_id',orderId).eq('state','ready').in('id',[...before,...after])
         if(rowsError)throw rowsError
@@ -54,14 +58,20 @@ export default function RepairPhotoReport({paperRef,order,submitted,before,after
   const layout=useMemo(()=>bestRepairLayout(before,after),[before,after])
   const row=layout.direction==='row'
   const template='minmax(0,1fr) minmax(0,1fr)' // VSS_REPAIR_PHOTOS_V2
-  const group=(photos,kind,title)=>(
-    <section className="rp-photo-group">
+  const slots=Math.max(before.length,after.length)
+  const group=(photos,kind,title)=>{
+    const horizontal=layout[kind]==='row'
+    const single=photos.length===1&&slots===2
+    const cellStyle=single?(horizontal
+      ? {gridColumn:'1 / -1',width:'calc((100% - 2mm) / 2)',justifySelf:'center'}
+      : {gridRow:'1 / -1',height:'calc((100% - 2mm) / 2)',alignSelf:'center'}):undefined
+    return <section className="rp-photo-group">
       <h3>{title}</h3>
-      <div className="rp-photo-group-images" style={{gridTemplateColumns:layout[kind]==='row'?`repeat(${photos.length},minmax(0,1fr))`:'minmax(0,1fr)',gridTemplateRows:layout[kind]==='column'?`repeat(${photos.length},minmax(0,1fr))`:'minmax(0,1fr)'}}>
-        {photos.map(p=><div className="rp-photo-cell" key={p.id}><img src={p.src} alt={title}/></div>)}
+      <div className="rp-photo-group-images" style={{gridTemplateColumns:horizontal?`repeat(${slots},minmax(0,1fr))`:'minmax(0,1fr)',gridTemplateRows:horizontal?'minmax(0,1fr)':`repeat(${slots},minmax(0,1fr))`}}>
+        {photos.map(p=><div className="rp-photo-cell" style={cellStyle} key={p.id}><img src={p.src} alt={title}/></div>)}
       </div>
     </section>
-  )
+  }
   return <article ref={paperRef} className="rp-paper rp-repair-photo-report">
     <header className="rp-doc-header">
       <div className="rp-doc-brand">

@@ -170,7 +170,7 @@ export default function CctvRepairPrint({
   const paperRef = useRef(null)
   const photoPaperRef = useRef(null)
   const photoReport = useSavedRepairPhotos(initialOrder?.id, initialOrder?.status)
-  const hasPhotoReport = photoReport.before.length > 0 && photoReport.before.length === photoReport.after.length
+  const hasPhotoReport = photoReport.before.length > 0 && photoReport.after.length > 0 // VSS_REPAIR_PHOTOS_V3
   const [imageBusy, setImageBusy] = useState(false)
 
   const [loadingSavedOrder, setLoadingSavedOrder] = useState(false)

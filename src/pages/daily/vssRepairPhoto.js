@@ -226,7 +226,7 @@ export function fitArea(a,w,h) {
 // VSS_REPAIR_PHOTOS_V2 — equal comparison frames; only the orientation varies.
 export function bestRepairLayout(before,after,W=190,H=238) {
   const gaps=2, label=7
-  const n=before.length
+  const n=Math.max(before.length,after.length) // VSS_REPAIR_PHOTOS_V3
   const photos=[...before,...after]
   let best=null
   for(const direction of ['row','column']){

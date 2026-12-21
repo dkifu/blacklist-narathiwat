@@ -17,7 +17,7 @@ async function readPhotos(id) {
   let results=[]
   for(let start=0;;start+=200) {
     const {data,error}=await supabase.from('cctv_repair_photos').select('*').eq('order_id',id)
-      .neq('state','removed').order('created_at').order('id').range(start,start+199)
+      .order('created_at').order('id').range(start,start+199)
     if(error) throw error
     results=results.concat(data||[])
     if(!data || data.length<200) return results
@@ -29,7 +29,7 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
   const [revision,setRevision]=useState(0)
   const [saved,setSaved]=useState({before:[],after:[]})
   const [picks,setPicks]=useState({before:[],after:[]})
-  const [mode,setMode]=useState(1)
+  const [waiting,setWaiting]=useState(false) // VSS_REPAIR_PHOTOS_V3
   const [phase,setPhase]=useState('before')
   const [unit,setUnit]=useState('')
   const [pending,setPending]=useState([])
@@ -66,7 +66,7 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
       if(!alive.current||seq!==loadSeq.current)return
       const selection={before:res.data?.before_ids||[],after:res.data?.after_ids||[]}
       setPhotos(list);setUrls(signed);setRevision(res.data?.revision||0);setSaved(selection);setPicks(selection)
-      setMode(selection.before.length===2?2:1)
+      setWaiting(res.data?.waiting_for_new_photo===true)
     }catch(e){if(alive.current&&seq===loadSeq.current)setError(errText(e))}
     finally {if(alive.current&&seq===loadSeq.current)setLoading(false)}
   }
@@ -107,13 +107,14 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
     setPending(old=>[...old,{key:crypto.randomUUID(),canvas,meta,stamped,preview,manual:''}])
   }
   const capture=()=>run(async()=>{
+    if(pending.length>=10)throw new Error('บันทึกภาพชุดนี้ก่อนถ่ายเพิ่ม')
     const v=video.current
     if(!v||!v.videoWidth)throw new Error('รอกล้องพร้อมก่อนถ่ายภาพ')
     const now=new Date().toISOString()
     const canvas=drawScaled(v,v.videoWidth,v.videoHeight)
     // GPS read at the shutter, not from Site or camera inventory.
     const fix=await currentRepairFix()
-    stopCamera()
+    // Keep the same stream active for the next shutter press.
     if(!alive.current)return
     await stage(canvas,{phase,unitId:unit||null,source:'camera',capturedAt:now,timeLabel:formatRepairTime(now),...fix})
   })
@@ -172,32 +173,52 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
     setNotice('บันทึกภาพหลักฐานแล้ว')
   })
   const removePhoto=photo=>run(async()=>{
-    if(!window.confirm('ลบภาพหลักฐานนี้? ภาพที่ไม่ได้เลือกลงรายงานจะไม่ถูกลบอัตโนมัติ'))return
-    const path=await rpc('vss_repair_photo_remove',{p_order_id:orderId,p_id:photo.id})
-    const {error}=await supabase.storage.from(PHOTO_BUCKET).remove([path])
-    await reload()
-    if(error)throw new Error('ยกเลิกรายการแล้ว แต่ลบไฟล์ Storage ไม่สำเร็จ: '+error.message)
-    setNotice('ลบภาพแล้ว')
+    if(photo.state!=='removed' && !window.confirm('ลบภาพนี้ถาวรทั้งไฟล์และฐานข้อมูล? หากเป็นภาพที่บันทึกแล้ว หน้า 2 จะหายจนกว่าจะมีภาพใหม่'))return
+    try{
+      const path=await rpc('vss_repair_photo_remove',{p_order_id:orderId,p_id:photo.id})
+      if(!path)throw new Error('ไม่พบตำแหน่งไฟล์ที่จะลบ')
+      // Prevent a staged retry from recreating a removed picture.
+      const staged=pending.find(x=>x.key===photo.id)
+      if(staged){freePreview(staged.preview);setPending(old=>old.filter(x=>x.key!==photo.id))}
+      let storageError
+      try{
+        const {error}=await supabase.storage.from(PHOTO_BUCKET).remove([path])
+        storageError=error
+      }catch(e){storageError=e}
+      // A missing object is allowed; RPC checks it before hard deleting the metadata.
+      try{
+        const ok=await rpc('vss_repair_photo_purge',{p_order_id:orderId,p_id:photo.id})
+        if(ok!==true)throw new Error('ฐานข้อมูลไม่ยืนยันการลบ')
+      }catch(e){throw new Error('ยังลบไม่ครบ กรุณากดลบอีกครั้ง: '+errText(storageError||e))}
+      setNotice('ลบภาพถาวรแล้ว')
+    }finally{await reload()}
   })
   const finishPhoto=photo=>run(async()=>{
     await rpc('vss_repair_photo_finish',{p_order_id:orderId,p_id:photo.id})
     await reload();setNotice('ยืนยันภาพแล้ว')
   })
+  const ready=photos.filter(x=>x.state==='ready')
+  const counts={before:ready.filter(x=>x.phase==='before').length,after:ready.filter(x=>x.phase==='after').length}
+  const needsManual=counts.before>2||counts.after>2
+  const reportReady=!waiting&&saved.before.length>0&&saved.after.length>0
+  const validPicks=['before','after'].every(kind=>picks[kind].length>=1&&picks[kind].length<=2
+    && (counts[kind]>2||picks[kind].length===counts[kind]))
+  const changed=['before','after'].some(kind=>JSON.stringify(picks[kind])!==JSON.stringify(saved[kind]))
   const choose=photo=>{
-    if(!editable||busy||loading||photo.state!=='ready')return
+    if(!editable||busy||loading||waiting||counts[photo.phase]<=2||photo.state!=='ready')return
     setPicks(old=>{
       const a=old[photo.phase]
-      return {...old,[photo.phase]:a.includes(photo.id)?a.filter(id=>id!==photo.id):a.length<mode?[...a,photo.id]:[...a.slice(1),photo.id]}
+      return {...old,[photo.phase]:a.includes(photo.id)?a.filter(id=>id!==photo.id):a.length<2?[...a,photo.id]:a}
     })
   }
   const saveSelection=()=>run(async()=>{
-    if(picks.before.length!==mode || picks.after.length!==mode)throw new Error('เลือกภาพก่อนซ่อมและหลังซ่อมให้ครบตามรูปแบบ')
+    if(waiting||!validPicks||!needsManual)throw new Error('เลือกภาพแต่ละส่วนให้ถูกต้อง')
     const rev=await rpc('vss_repair_photo_select',{p_order_id:orderId,p_before:picks.before,p_after:picks.after,p_expected_revision:revision})
     if(typeof rev!=='number')throw new Error('ฐานข้อมูลไม่ยืนยันการเลือกภาพ')
-    setSaved({before:[...picks.before],after:[...picks.after]});setRevision(rev);setNotice('บันทึกภาพสำหรับรายงานหน้า 2 แล้ว')
+    await reload();setNotice('บันทึกภาพสำหรับรายงานหน้า 2 แล้ว')
   })
   const isSaved=id=>saved.before.includes(id)||saved.after.includes(id)
-  const readyCount=photos.filter(x=>x.state==='ready').length
+  const readyCount=ready.length
   return (
     <section className="vss-rp-photos">
       <div className="vss-rp-head">
@@ -211,16 +232,16 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
         <div className="vss-rp-capture-box">
           <div className="vss-rp-phase" role="group" aria-label="ประเภทภาพ">
             <button type="button" className={'vss-rp-phase-before'+(phase==='before'?' is-active':'')}
-              aria-pressed={phase==='before'} disabled={busy||camera} onClick={()=>setPhase('before')}>
+              aria-pressed={phase==='before'} disabled={busy} onClick={()=>setPhase('before')}>
               {phase==='before'&&<Check size={16}/>} ก่อนซ่อม
             </button>
             <button type="button" className={'vss-rp-phase-after'+(phase==='after'?' is-active':'')}
-              aria-pressed={phase==='after'} disabled={busy||camera} onClick={()=>setPhase('after')}>
+              aria-pressed={phase==='after'} disabled={busy} onClick={()=>setPhase('after')}>
               {phase==='after'&&<Check size={16}/>} หลังซ่อม
             </button>
           </div>
           {!!units.length&&<label className="vss-rp-site">จุดซ่อม
-            <select value={unit} onChange={e=>setUnit(e.target.value)} disabled={busy||camera}>
+            <select value={unit} onChange={e=>setUnit(e.target.value)} disabled={busy}>
               <option value="">ทั้งใบงาน / ไม่ระบุ</option>
               {units.map(u=><option key={u.id} value={u.id}>{u.unit_label||u.id}</option>)}
             </select>
@@ -237,8 +258,9 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
         </div>
         {camera&&<div className="vss-rp-camera">
           <video ref={video} autoPlay muted playsInline/>
+          <div className="vss-rp-live-label">{label(phase)} · รอบันทึก {pending.length}/10 ภาพ</div>
           <div className="vss-rp-shutter-row">
-            <button type="button" className="vss-rp-shutter" onClick={capture} disabled={busy} aria-label="ถ่ายภาพและรับ GPS"><Camera size={27}/></button>
+            <button type="button" className="vss-rp-shutter" onClick={capture} disabled={busy||pending.length>=10} aria-label="ถ่ายภาพและรับ GPS"><Camera size={27}/></button>
             <button type="button" className="vss-rp-icon-button" onClick={stopCamera} disabled={busy}><X size={17}/> ปิดกล้อง</button>
           </div>
         </div>}
@@ -255,32 +277,41 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
               <button type="button" disabled={busy} onClick={()=>{freePreview(item.preview);setPending(old=>old.filter(x=>x.key!==item.key))}}>นำออกจากชุด</button>
             </div>)}
           </div>
-          <button className="vss-rp-primary vss-rp-save-photos vss-rp-icon-button" type="button" disabled={busy||camera||loading} onClick={saveImages}><Save size={20}/> บันทึกภาพ ({pending.length})</button>
+          <button className="vss-rp-primary vss-rp-save-photos vss-rp-icon-button" type="button" disabled={busy||loading} onClick={saveImages}><Save size={20}/> บันทึกภาพ ({pending.length})</button>
         </>}
         <div className="vss-rp-selection">
-          <strong>เลือกภาพสำหรับรายงาน A4 หน้า 2</strong>
-          <div className="vss-rp-controls">
-            {[1,2].map(n=><label key={n}><input type="radio" name={'vss-rp-mode-'+orderId} checked={mode===n} disabled={busy||loading} onChange={()=>{setMode(n);setPicks(old=>({before:old.before.slice(0,n),after:old.after.slice(0,n)}))}}/> ก่อน {n} + หลัง {n}</label>)}
-          </div>
-          <small>ก่อนซ่อม {picks.before.length}/{mode} · หลังซ่อม {picks.after.length}/{mode} ภาพ — เลือกใหม่ได้ ภาพอื่นไม่ถูกลบ</small>
-          <button type="button" className="vss-rp-report-save vss-rp-icon-button" disabled={loading||busy||picks.before.length!==mode||picks.after.length!==mode} onClick={saveSelection}><Check size={18}/> บันทึกภาพสำหรับรายงาน</button>
+          <strong>ภาพสำหรับรายงาน A4 หน้า 2</strong>
+          {waiting?<small className="vss-rp-warn">หน้า 2 ถูกยกเลิกแล้ว — บันทึกภาพใหม่ก่อนสร้างรายงาน</small>
+            :reportReady?<small className="vss-rp-report-ready">รายงานพร้อม: ก่อน {saved.before.length} + หลัง {saved.after.length} ภาพ</small>
+            :<small>{counts.before&&counts.after?'เลือกภาพในส่วนที่มีมากกว่า 2 ภาพ':'รอภาพก่อนซ่อมและหลังซ่อม'}</small>}
+          {!waiting&&needsManual&&<>
+            <small>เลือกเฉพาะส่วนที่มีมากกว่า 2 ภาพ (1–2 ภาพต่อส่วน) ส่วนที่ไม่เกิน 2 ภาพ ระบบเลือกให้แล้ว</small>
+            <div className="vss-rp-selection-counts">
+              {['before','after'].map(kind=><span key={kind}>{label(kind)} {picks[kind].length} / {Math.min(counts[kind],2)} {counts[kind]<=2?'(อัตโนมัติ)':'(เลือกเอง)'}</span>)}
+            </div>
+            <button type="button" className="vss-rp-report-save vss-rp-icon-button" disabled={loading||busy||!validPicks||!changed} onClick={saveSelection}><Check size={18}/> บันทึกภาพสำหรับรายงาน</button>
+          </>}
+          {!waiting&&!needsManual&&<small>ระบบเลือกภาพให้เอง ไม่ต้องกดบันทึกรายงาน</small>}
         </div>
       </>}
       {loading?<p>กำลังโหลดภาพหลักฐาน…</p>:['before','after'].map(kind=><div key={kind}>
-        <h5>{label(kind)} ({photos.filter(x=>x.phase===kind&&x.state==='ready').length})</h5>
+        <h5>{label(kind)} ({counts[kind]}) {counts[kind]>2&&!waiting&&<small className="vss-rp-warn">· เลือก 1–2 ภาพ</small>}</h5>
         <div className="vss-rp-grid">
           {photos.filter(x=>x.phase===kind).map(photo=><div key={photo.id} className={'vss-rp-card'+(picks[kind].includes(photo.id)?' is-selected':'')}>
-            {photo.state==='ready'?(urls[photo.storage_path]?<a href={urls[photo.storage_path]} target="_blank" rel="noreferrer"><img loading="lazy" src={urls[photo.storage_path]} alt={label(kind)}/></a>:<small>ไม่สามารถเปิดภาพ กรุณาโหลดใหม่</small>):<small className="vss-rp-warn">อัปโหลดค้าง / ยังไม่ได้ยืนยัน</small>}
+            {photo.state==='ready'?(urls[photo.storage_path]?<a href={urls[photo.storage_path]} target="_blank" rel="noreferrer"><img loading="lazy" src={urls[photo.storage_path]} alt={label(kind)}/></a>:<small>ไม่สามารถเปิดภาพ กรุณาโหลดใหม่</small>):<small className="vss-rp-warn">{photo.state==='removed'?'ลบไฟล์ค้าง — กรุณากดลบอีกครั้ง':'อัปโหลดค้าง / ยังไม่ได้ยืนยัน'}</small>}
             {photo.unit_label&&<small>{photo.unit_label}</small>}
             <small>{photo.source==='camera'?'ถ่ายจากเว็บ':'อัปโหลด'}{isSaved(photo.id)?' · ใช้ในรายงาน':''}</small>
-            {editable&&<>{photo.state==='ready'?<button type="button" disabled={busy} aria-pressed={picks[kind].includes(photo.id)} onClick={()=>choose(photo)}>{picks[kind].includes(photo.id)?'✓ เลือกแล้ว':'เลือกลงรายงาน'}</button>:<button type="button" disabled={busy} onClick={()=>finishPhoto(photo)}>ลองยืนยันภาพค้าง</button>}
-              <button type="button" disabled={busy||isSaved(photo.id)} onClick={()=>removePhoto(photo)}>ลบภาพ</button></>}
+            {photo.state==='ready'&&!waiting&&counts[kind]<=2&&isSaved(photo.id)&&<small className="vss-rp-auto-tag"><Check size={14}/> เลือกอัตโนมัติ</small>}
+            {editable&&<>
+              {photo.state==='ready'&&!waiting&&counts[kind]>2&&<button type="button" disabled={busy||(!picks[kind].includes(photo.id)&&picks[kind].length>=2)} aria-pressed={picks[kind].includes(photo.id)} onClick={()=>choose(photo)}>{picks[kind].includes(photo.id)?'✓ เลือกแล้ว':'เลือกลงรายงาน'}</button>}
+              {photo.state==='pending'&&<button type="button" disabled={busy} onClick={()=>finishPhoto(photo)}>ลองยืนยันภาพค้าง</button>}
+              <button type="button" className="vss-rp-delete-photo" disabled={busy} onClick={()=>removePhoto(photo)}>{photo.state==='removed'?'ลองลบอีกครั้ง':'ลบภาพ'}</button>
+            </>}
           </div>)}
         </div>
         {!photos.some(x=>x.phase===kind)&&<small>ยังไม่มีภาพ{label(kind)}</small>}
       </div>)}
-      {!revision&&!loading&&<small>ยังไม่เลือกภาพรายงาน — ใบงานเดิมยังเปิดและพิมพ์ได้ 1 หน้า</small>}
-      {!!revision&&<small>รายงานปัจจุบัน: ก่อน {saved.before.length} + หลัง {saved.after.length} ภาพ</small>}
+      {!editable&&!loading&&<small>{reportReady?`รายงานปัจจุบัน: ก่อน ${saved.before.length} + หลัง ${saved.after.length} ภาพ`:'รายงานปัจจุบัน: 1 หน้า'}</small>}
     </section>
   )
 }
