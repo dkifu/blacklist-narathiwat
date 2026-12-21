@@ -1,4 +1,4 @@
-# VSS_REPAIR_SHARE_V10
+# VSS_REPAIR_SHARE_V11
 #!/usr/bin/env python3
 """Delete expired report snapshots through Storage API, not storage.objects SQL."""
 import json, os, re, sys, urllib.request, urllib.error
@@ -31,9 +31,12 @@ def main():
         try:
             ident=row['share_id']; paths=row['paths']
             if not re.fullmatch(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}',ident):raise ValueError('Invalid ID')
-            if not isinstance(paths,list) or len(paths) not in (4,5,6):raise ValueError('Invalid path count')
-            expected=[{ident+'/'+name for name in ['report.pdf','report.zip','manifest.json']+[f'page-{i}.{ext}' for i in range(1,len(paths)-2)]} for ext in ('png','jpg')]
-            if set(paths) not in expected:raise ValueError('Invalid paths')
+            if not isinstance(paths,list) or len(paths) not in (1,2,3,4,5,6):raise ValueError('Invalid path count')
+            if len(paths)<=3:
+                expected=[{ident+'/'+f'page-{i}.jpg' for i in range(1,len(paths)+1)}]
+            else:
+                expected=[{ident+'/'+name for name in ['report.pdf','report.zip','manifest.json']+[f'page-{i}.{ext}' for i in range(1,len(paths)-2)]} for ext in ('png','jpg')]
+            if len(set(paths))!=len(paths) or set(paths) not in expected:raise ValueError('Invalid paths')
             try:call('/storage/v1/object/vss-repair-report-shares',{'prefixes':paths},'DELETE')
             except urllib.error.HTTPError as e: print('Storage API HTTP',e.code,file=sys.stderr)
             if call('/rest/v1/rpc/vss_repair_share_cleanup_done',{'p_id':ident}) is not True:raise ValueError('Deletion not confirmed')
