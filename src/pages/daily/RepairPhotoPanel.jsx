@@ -1,6 +1,6 @@
 // VSS_REPAIR_PHOTOS_V1
 import { useEffect, useRef, useState } from 'react'
-import { Camera, Upload, Save, RefreshCw, X, Check } from 'lucide-react'
+import { Camera, Upload, Save, RefreshCw, Check } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { PHOTO_BUCKET, decodeRepairFile, exifTime, drawScaled, currentRepairFix, formatRepairTime,
   reverseRepairLocation, stampRepairPhoto } from './vssRepairPhoto'
@@ -30,7 +30,14 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
   const [saved,setSaved]=useState({before:[],after:[]})
   const [picks,setPicks]=useState({before:[],after:[]})
   const [waiting,setWaiting]=useState(false) // VSS_REPAIR_PHOTOS_V3
-  const [phase,setPhase]=useState('before')
+  // VSS_REPAIR_PHOTOS_V4 — synchronous phase at shutter; React state for UI.
+  const [phase,setPhaseState]=useState('before')
+  const phaseRef=useRef('before')
+  const [capturePhase,setCapturePhase]=useState(null)
+  const setPhase=next=>{
+    phaseRef.current=next
+    setPhaseState(next)
+  }
   const [unit,setUnit]=useState('')
   const [pending,setPending]=useState([])
   const [busy,setBusy]=useState(false)
@@ -110,16 +117,24 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
     if(pending.length>=10)throw new Error('บันทึกภาพชุดนี้ก่อนถ่ายเพิ่ม')
     const v=video.current
     if(!v||!v.videoWidth)throw new Error('รอกล้องพร้อมก่อนถ่ายภาพ')
+    // Freeze this image's category BEFORE awaiting GPS or reverse geocoding.
+    const shotPhase=phaseRef.current
+    const shotUnitId=unit||null
     const now=new Date().toISOString()
     const canvas=drawScaled(v,v.videoWidth,v.videoHeight)
-    // GPS read at the shutter, not from Site or camera inventory.
-    const fix=await currentRepairFix()
-    // Keep the same stream active for the next shutter press.
-    if(!alive.current)return
-    await stage(canvas,{phase,unitId:unit||null,source:'camera',capturedAt:now,timeLabel:formatRepairTime(now),...fix})
+    setCapturePhase(shotPhase)
+    try{
+      const fix=await currentRepairFix()
+      if(!alive.current)return
+      await stage(canvas,{...fix,phase:shotPhase,unitId:shotUnitId,source:'camera',capturedAt:now,timeLabel:formatRepairTime(now)})
+    }finally{
+      if(alive.current)setCapturePhase(null)
+    }
   })
   const acceptFiles=event=>{
     const files=Array.from(event.target.files||[])
+    const uploadPhase=phaseRef.current
+    const uploadUnitId=unit||null
     event.target.value=''
     run(async()=>{
       if(files.length+pending.length>10)throw new Error('ตรวจสอบและบันทึกครั้งละไม่เกิน 10 ภาพ สามารถเพิ่มชุดถัดไปได้')
@@ -128,7 +143,7 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
         if(!alive.current)return
         try{
           const {canvas,meta}=await decodeRepairFile(file)
-          await stage(canvas,{phase,unitId:unit||null,source:'upload',...exifTime(meta),
+          await stage(canvas,{phase:uploadPhase,unitId:uploadUnitId,source:'upload',...exifTime(meta),
             latitude:meta.latitude??null,longitude:meta.longitude??null,accuracy:null})
         }catch(e){failed.push(file.name+': '+errText(e))}
       }
@@ -219,6 +234,22 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
   })
   const isSaved=id=>saved.before.includes(id)||saved.after.includes(id)
   const readyCount=ready.length
+  const phaseButtons=<div className="vss-rp-phase" role="group" aria-label="ประเภทภาพ">
+    <button type="button" className={'vss-rp-phase-before'+(phase==='before'?' is-active':'')}
+      aria-pressed={phase==='before'} disabled={busy&&!camera} onClick={()=>setPhase('before')}>
+      {phase==='before'&&<Check size={16}/>} ก่อนซ่อม
+    </button>
+    <button type="button" className={'vss-rp-phase-after'+(phase==='after'?' is-active':'')}
+      aria-pressed={phase==='after'} disabled={busy&&!camera} onClick={()=>setPhase('after')}>
+      {phase==='after'&&<Check size={16}/>} หลังซ่อม
+    </button>
+  </div>
+  const siteControl=!!units.length&&<label className="vss-rp-site">จุดซ่อม
+    <select value={unit} onChange={e=>setUnit(e.target.value)} disabled={busy}>
+      <option value="">ทั้งใบงาน / ไม่ระบุ</option>
+      {units.map(u=><option key={u.id} value={u.id}>{u.unit_label||u.id}</option>)}
+    </select>
+  </label>
   return (
     <section className="vss-rp-photos">
       <div className="vss-rp-head">
@@ -228,44 +259,37 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
       {error&&<div role="alert" className="vss-rp-error">{error}</div>}
       {notice&&<div role="status" className="vss-rp-notice">{notice}</div>}
       {editable&&<>
-        {/* VSS_REPAIR_PHOTOS_V2 — select phase, then capture/import. */}
-        <div className="vss-rp-capture-box">
-          <div className="vss-rp-phase" role="group" aria-label="ประเภทภาพ">
-            <button type="button" className={'vss-rp-phase-before'+(phase==='before'?' is-active':'')}
-              aria-pressed={phase==='before'} disabled={busy} onClick={()=>setPhase('before')}>
-              {phase==='before'&&<Check size={16}/>} ก่อนซ่อม
-            </button>
-            <button type="button" className={'vss-rp-phase-after'+(phase==='after'?' is-active':'')}
-              aria-pressed={phase==='after'} disabled={busy} onClick={()=>setPhase('after')}>
-              {phase==='after'&&<Check size={16}/>} หลังซ่อม
-            </button>
-          </div>
-          {!!units.length&&<label className="vss-rp-site">จุดซ่อม
-            <select value={unit} onChange={e=>setUnit(e.target.value)} disabled={busy}>
-              <option value="">ทั้งใบงาน / ไม่ระบุ</option>
-              {units.map(u=><option key={u.id} value={u.id}>{u.unit_label||u.id}</option>)}
-            </select>
-          </label>}
+        {/* VSS_REPAIR_PHOTOS_V4 — the phase controls stay beside the shutter. */}
+        {!camera&&<div className="vss-rp-capture-box">
+          {phaseButtons}
+          {siteControl}
           <div className="vss-rp-capture-actions">
-            <button className="vss-rp-camera-action" type="button" disabled={busy||loading||camera||pending.length>=10} onClick={startCamera}>
+            <button className="vss-rp-camera-action" type="button" disabled={busy||loading||pending.length>=10} onClick={startCamera}>
               <Camera size={22}/> <span>ถ่ายภาพ</span>
             </button>
-            <button className="vss-rp-upload-action" type="button" disabled={busy||loading||camera||pending.length>=10} onClick={()=>input.current?.click()}>
+            <button className="vss-rp-upload-action" type="button" disabled={busy||loading||pending.length>=10} onClick={()=>input.current?.click()}>
               <Upload size={22}/> <span>อัปโหลดภาพ</span>
             </button>
           </div>
-          <input ref={input} hidden type="file" accept="image/*" multiple onChange={acceptFiles}/>
-        </div>
-        {camera&&<div className="vss-rp-camera">
-          <video ref={video} autoPlay muted playsInline/>
-          <div className="vss-rp-live-label">{label(phase)} · รอบันทึก {pending.length}/10 ภาพ</div>
-          <div className="vss-rp-shutter-row">
-            <button type="button" className="vss-rp-shutter" onClick={capture} disabled={busy||pending.length>=10} aria-label="ถ่ายภาพและรับ GPS"><Camera size={27}/></button>
-            <button type="button" className="vss-rp-icon-button" onClick={stopCamera} disabled={busy}><X size={17}/> ปิดกล้อง</button>
-          </div>
         </div>}
-        {busy&&<p role="status">กำลังประมวลผล / บันทึกภาพ กรุณารอสักครู่…</p>}
-        {!!pending.length&&<>
+        <input ref={input} hidden type="file" accept="image/*" multiple onChange={acceptFiles}/>
+        {camera&&<div className="vss-rp-camera vss-rp-live-camera">
+          {siteControl}
+          <video ref={video} autoPlay muted playsInline/>
+          {phaseButtons}
+          <div className="vss-rp-live-label" aria-live="polite">
+            <strong className={'vss-rp-next-phase '+phase}>ภาพถัดไป: {label(phase)}</strong>
+            <span>ก่อน {pending.filter(x=>x.meta.phase==='before').length} · หลัง {pending.filter(x=>x.meta.phase==='after').length} · รอบันทึก {pending.length}/10</span>
+          </div>
+          {capturePhase&&<div className="vss-rp-camera-status" role="status">กำลังรับ GPS / เตรียมภาพ{label(capturePhase)}… เปลี่ยนประเภทสำหรับภาพถัดไปได้</div>}
+          {pending.length>=10&&<small className="vss-rp-warn">ครบ 10 ภาพแล้ว กดเสร็จเพื่อตรวจสอบและบันทึก</small>}
+          <div className="vss-rp-shutter-row">
+            <button type="button" className="vss-rp-shutter" onClick={capture} disabled={busy||pending.length>=10} aria-label={'ถ่ายภาพ'+label(phase)}><Camera size={30}/></button>
+          </div>
+          <button type="button" className="vss-rp-icon-button vss-rp-camera-done" onClick={stopCamera} disabled={busy}><Check size={20}/> เสร็จ{pending.length>0?' ('+pending.length+' ภาพ)':''}</button>
+        </div>}
+        {busy&&!capturePhase&&<p role="status">กำลังประมวลผล / บันทึกภาพ กรุณารอสักครู่…</p>}
+        {!camera&&!!pending.length&&<>
           <h5>ตรวจสอบภาพก่อนบันทึก ({pending.length})</h5>
           <div className="vss-rp-grid">
             {pending.map(item=><div className="vss-rp-card" key={item.key}>
