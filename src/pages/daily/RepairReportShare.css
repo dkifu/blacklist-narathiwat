@@ -1,0 +1,23 @@
+.vss-share-panel{display:flex;flex-direction:column;gap:9px;border:1px solid #425570;background:#172438;color:#f4f7fb;border-radius:10px;padding:12px;max-width:100%;box-sizing:border-box;text-align:left}
+.vss-share-panel-head,.vss-share-row{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap}
+.vss-share-buttons{display:flex;flex-wrap:wrap;gap:8px}
+.vss-share-panel button,.vss-share-panel a{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #52647b;border-radius:7px;background:#293a50;color:white;font:inherit;font-size:13px;padding:8px 12px;min-height:38px;text-decoration:none;cursor:pointer}
+.vss-share-panel button:disabled{opacity:.5;cursor:not-allowed}
+.vss-share-panel .vss-share-primary{background:#205a99;border-color:#5b91d4}.vss-share-panel .vss-share-line{background:#087c49;border-color:#32aa78}.vss-share-panel .vss-share-danger{background:#7b2938;border-color:#b85d69}
+.vss-share-panel small{display:block;color:#c9d7e7;line-height:1.5}.vss-share-panel .vss-share-error{color:#ffb2b2}
+.vss-share-link{box-sizing:border-box;width:100%;background:#101c2b;color:#e4edf7;border:1px solid #52647b;border-radius:6px;padding:8px;font-size:13px}
+.vss-share-list{max-height:200px;overflow:auto;border-top:1px solid #425570;padding-top:8px}.vss-share-list summary{cursor:pointer;margin-bottom:8px}.vss-share-row{padding:8px 0;border-bottom:1px solid #344358}.vss-share-row>div{flex:1;min-width:180px}
+.vss-share-viewer{position:fixed;inset:0;overflow:auto;overscroll-behavior:contain;background:#edf2f7;color:#172c45;font-family:system-ui,sans-serif;font-size:15px;line-height:1.5;box-sizing:border-box}
+.vss-share-viewer *{box-sizing:border-box}.vss-view-head{background:#19334d;color:white;padding:14px max(16px,calc((100% - 1040px)/2));display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.vss-view-brand{font-size:25px;font-weight:900;letter-spacing:1px;color:#fff;line-height:1.1}.vss-view-brand span{display:block;font-size:8px;letter-spacing:1px;color:#d0deeb}
+.vss-view-summary,.vss-view-tabs,.vss-view-papers,.vss-view-message{max-width:1040px;margin:0 auto;padding:16px}
+.vss-view-summary{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px}.vss-view-summary h1{font-size:26px;margin:0;color:#172c45}.vss-view-summary p{margin:3px 0}.vss-view-summary small{color:#475569}
+.vss-view-actions,.vss-view-tabs{display:flex;gap:8px;flex-wrap:wrap}.vss-view-tabs{padding-top:0;padding-bottom:0}
+.vss-view-actions a,.vss-view-pagebar a,.vss-view-full,.vss-view-tabs button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:8px;padding:10px 14px;min-height:44px;font:inherit;font-weight:650;text-decoration:none;cursor:pointer}
+.vss-view-actions a{background:#205a99;color:white}.vss-view-actions a:first-child{background:#087c49}.vss-view-tabs button{border:1px solid #b6c5d5;background:white;color:#263b54}.vss-view-tabs button.active{background:#19334d;color:white;border-color:#19334d}
+.vss-view-paper{background:white;border:1px solid #c9d4e1;border-radius:12px;padding:12px;margin-bottom:18px;box-shadow:0 4px 18px #172c4510}.vss-view-pagebar{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+.vss-view-pagebar a,.vss-view-full{color:#205a99;background:#edf4ff}.vss-view-image{display:block;border:1px solid #dce4ec}.vss-view-image img{display:block;width:100%;height:auto;max-width:none}.vss-view-full{margin-top:8px}
+.vss-view-message{padding:26px;color:#334155}
+@media(max-width:600px){.vss-view-head{padding:13px 12px;gap:10px}.vss-view-head strong{font-size:13px}.vss-view-summary,.vss-view-papers{padding:10px}.vss-view-tabs{padding:0 10px;gap:6px}.vss-view-actions{width:100%}.vss-view-actions a{flex:1;font-size:13px;padding:9px}.vss-view-tabs button{font-size:12px;padding:7px 9px}.vss-view-paper{padding:6px;border-radius:8px}.vss-view-pagebar strong{font-size:13px}.vss-share-buttons>*{flex:1 1 auto}.vss-share-panel{padding:9px}.vss-share-panel button,.vss-share-panel a{min-height:44px}}
+
+.vss-view-team{font-weight:700;color:#c6f6d5;font-size:15px}

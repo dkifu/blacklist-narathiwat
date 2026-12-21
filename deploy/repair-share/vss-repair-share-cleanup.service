@@ -1,0 +1,14 @@
+[Unit]
+Description=VSS expired repair-share snapshot cleanup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+EnvironmentFile=/etc/vss-repair-share-cleanup.env
+ExecStart=/usr/bin/python3 -I /usr/local/lib/vss/vss_repair_share_cleanup.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

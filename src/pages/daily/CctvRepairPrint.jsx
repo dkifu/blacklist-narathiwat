@@ -6,6 +6,7 @@ import './CctvRepairPrint.css'
 import RepairPhotoReport, { useSavedRepairPhotos } from './RepairPhotoReport'
 import { CenterEvidenceReport, useCenterEvidence } from './CenterRepairEvidence' // VSS_REPAIR_CENTER_EVIDENCE_V5
 import visionLogo from '../../assets/vision-logo.png'
+import RepairReportSharePanel from './RepairReportSharePanel' // VSS_REPAIR_SHARE_V7
 
 
 
@@ -179,9 +180,7 @@ export default function CctvRepairPrint({
   const reportLoading=photoReport.loading||centerReport.loading
   const reportError=photoReport.error||centerReport.error
   const pageCount=1+Number(hasPhotoReport)+Number(hasCenterReport)
-  const [shareFiles,setShareFiles]=useState([])
-  const [shareError,setShareError]=useState('')
-  const [shareNotice,setShareNotice]=useState('')
+  const [showFlexShare,setShowFlexShare]=useState(false)
 
   const [loadingSavedOrder, setLoadingSavedOrder] = useState(false)
   const [savedOrderError, setSavedOrderError] = useState('')
@@ -382,68 +381,6 @@ const copyRepairImage = async (paper,page) => {
   }catch(e){window.alert('คัดลอกไม่สำเร็จ: '+e.message)}
   finally{setImageBusy(false)}
 }
-const downloadShareFile=(file,name=file.name)=>{
-  const url=URL.createObjectURL(file),a=document.createElement('a')
-  a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove()
-  setTimeout(()=>URL.revokeObjectURL(url),1500)
-}
-const shareRepairImage=async()=>{
-  if(imageBusy)return
-  setImageBusy(true);setShareFiles([]);setShareError('');setShareNotice('')
-  try{
-    const pages=getRepairPapers(),files=[]
-    for(let i=0;i<pages.length;i++){
-      const blob=await createRepairImage(pages[i])
-      files.push(new File([blob],`CCTV-Repair-${safeTicket()}-page-${i+1}.png`,{type:'image/png'}))
-    }
-    // Render first: a fresh click on Share preserves the browser's transient activation.
-    setShareFiles(files)
-  }catch(e){window.alert('สร้างไฟล์แชร์ไม่สำเร็จ: '+e.message)}
-  finally{setImageBusy(false)}
-}
-const canNativeShare=()=>{
-  try{return !!shareFiles.length&&typeof navigator.share==='function'&&
-    (!navigator.canShare||navigator.canShare({files:shareFiles}))}
-  catch{return false}
-}
-const nativeShare=async()=>{
-  if(imageBusy||!canNativeShare())return
-  setImageBusy(true);setShareError('');setShareNotice('')
-  try{
-    await navigator.share({files:shareFiles,title:`ใบแจ้งซ่อม CCTV ${order.ticket_no||''}`})
-    setShareNotice('ส่งไฟล์ให้หน้าต่างแชร์แล้ว หากเลือก LINE ให้ตรวจสอบและกดส่งในแชต')
-  }catch(e){if(e.name!=='AbortError')setShareError('แชร์ผ่านระบบไม่สำเร็จ กรุณาใช้บันทึกไฟล์สำหรับ LINE: '+e.message)}
-  finally{setImageBusy(false)}
-}
-const saveShareFolder=async()=>{
-  if(imageBusy||!shareFiles.length)return
-  setImageBusy(true);setShareError('');setShareNotice('')
-  try{
-    if(typeof window.showDirectoryPicker!=='function')throw new Error('เบราว์เซอร์นี้ไม่รองรับการเลือกโฟลเดอร์ ใช้ดาวน์โหลด ZIP หรือดาวน์โหลดทีละหน้า')
-    const parent=await window.showDirectoryPicker({mode:'readwrite'})
-    const name=`CCTV-Repair-${safeTicket()}-${new Date().toISOString().replace(/[:.]/g,'-')}-${crypto.randomUUID().slice(0,8)}`
-    const dir=await parent.getDirectoryHandle(name,{create:true})
-    for(const file of shareFiles){
-      const handle=await dir.getFileHandle(file.name,{create:true})
-      const writable=await handle.createWritable()
-      try{await writable.write(file);await writable.close()}catch(e){await writable.abort().catch(()=>{});throw e}
-    }
-    setShareNotice('บันทึก '+shareFiles.length+' ภาพในโฟลเดอร์ '+name+' แล้ว เลือกภาพทั้งหมดแล้วลากเข้า LINE')
-  }catch(e){if(e.name!=='AbortError')setShareError('บันทึกโฟลเดอร์ไม่สำเร็จ: '+e.message+' (อาจมีบางไฟล์ถูกบันทึกแล้ว)')}
-  finally{setImageBusy(false)}
-}
-const shareZip=async()=>{
-  if(imageBusy||!shareFiles.length)return
-  setImageBusy(true);setShareError('')
-  try{
-    const {default:JSZip}=await import('jszip'),zip=new JSZip()
-    for(const f of shareFiles)zip.file(f.name,f)
-    const blob=await zip.generateAsync({type:'blob'})
-    downloadShareFile(blob,`CCTV-Repair-${safeTicket()}.zip`)
-    setShareNotice('ดาวน์โหลด ZIP แล้ว แตกไฟล์ จากนั้นลากภาพทั้งหมดเข้า LINE')
-  }catch(e){setShareError('ดาวน์โหลดไม่สำเร็จ: '+e.message)}
-  finally{setImageBusy(false)}
-}
 
 
   return createPortal(
@@ -474,7 +411,7 @@ const shareZip=async()=>{
                       : imageBusy ? 'กำลังสร้างภาพ...' : `เอกสาร ${pageCount} หน้า`}
             </small>
           </div>
-          <button type="button" className="rp-v2-close" onClick={onClose} aria-label="ปิดพรีวิว">
+          <button type="button" className="rp-v2-close" disabled={imageBusy} onClick={onClose} aria-label="ปิดพรีวิว">
             <X size={18} /> ปิด
           </button>
         </div>
@@ -498,9 +435,9 @@ const shareZip=async()=>{
             </button>}
           </div>
           <div className="rp-v2-group rp-v2-export-group" aria-label="ส่งออกเอกสาร">
-            <button type="button" className="rp-share-image-button" onClick={shareRepairImage}
+            <button type="button" className="rp-share-image-button" onClick={()=>setShowFlexShare(v=>!v)}
               disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
-              <Share2 size={16}/> แชร์ LINE ({pageCount} ภาพ)
+              <Share2 size={16}/> แชร์ LINE Flex ({pageCount} หน้า)
             </button>
             <button type="button" className="rp-save-image-button" onClick={saveRepairImagePng}
               disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
@@ -517,18 +454,11 @@ const shareZip=async()=>{
             <ExternalLink size={16}/> เปิดเบราว์เซอร์
           </a>
         </div>
-        {!!shareFiles.length&&<section className="rp-ce-share-panel" aria-label="ส่งรูปทั้งหมดเข้า LINE">
-          <div className="rp-ce-share-heading"><strong>พร้อมแชร์ {shareFiles.length} ภาพ</strong><button type="button" disabled={imageBusy} onClick={()=>setShareFiles([])}><X size={16}/> ปิด</button></div>
-          <div className="rp-ce-share-actions">
-            {canNativeShare()&&<button type="button" className="rp-share-image-button" disabled={imageBusy} onClick={nativeShare}><Share2 size={16}/> แชร์ผ่านระบบ (เลือก LINE)</button>}
-            {typeof window.showDirectoryPicker==='function'&&<button type="button" disabled={imageBusy} onClick={saveShareFolder}><ImageDown size={16}/> บันทึกทุกภาพลงโฟลเดอร์</button>}
-            <button type="button" disabled={imageBusy} onClick={shareZip}><ImageDown size={16}/> ดาวน์โหลด ZIP</button>
-            {shareFiles.map((file,i)=><button type="button" key={file.name} disabled={imageBusy} onClick={()=>downloadShareFile(file)}>PNG หน้า {i+1}</button>)}
-          </div>
-          <small>บนคอม: หากไม่มี LINE ในหน้าต่างแชร์ ให้บันทึกไฟล์ทั้งหมด แล้วเลือกภาพในโฟลเดอร์ลากเข้าแชต LINE</small>
-          {shareError&&<small role="alert" className="rp-ce-share-error">{shareError}</small>}
-          {shareNotice&&<small role="status">{shareNotice}</small>}
-        </section>}
+        {showFlexShare&&<RepairReportSharePanel key={order.id} order={order}
+          kinds={['order',...(hasPhotoReport?['technician']:[]),...(hasCenterReport?['center']:[])]}
+          getPapers={getRepairPapers} render={createRepairImage} onBusy={setImageBusy}
+          disabled={reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}
+          onClose={()=>setShowFlexShare(false)}/>}
       </div>
 
       {/* =====================================
