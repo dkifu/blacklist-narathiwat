@@ -1,6 +1,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Download, Share2, Eye } from 'lucide-react' // VSS_REPAIR_WORKFLOW_V13
+import { Download, Share2, Eye, Smartphone } from 'lucide-react' // VSS_REPAIR_WORKFLOW_V13
+import { buildRepairMobileLink } from '../lib/repairMobileLink' // VSS_REPAIR_MOBILE_V14
 import { supabase } from '../lib/supabase'
 import './TechnicianRepair.css'
 import { formatMemberPhone } from './Users'
@@ -367,7 +368,7 @@ const serialAt = (value, index) =>
 const ticketLabel = o =>
   o?.ticket_no || `#${o?.id}`
 
-export default function TechnicianRepair({ profile, repairLink, onRepairLinkConsumed }) {
+export default function TechnicianRepair({ profile, repairLink, onRepairLinkConsumed, repairMobileMode=false }) {
   const role = String(
     profile?.role || ''
   ).toLowerCase()
@@ -2584,7 +2585,10 @@ useEffect(()=>{
                   {(OPEN_STATUSES.includes(current.status) || current.status === 'closed') && (
                     <>
                       <button type="button" className="tech-print-button tech-v13-pdf" disabled={printBusy||!!printPreview} onClick={()=>openSavedPrint(current,'pdf')}><Download size={16}/> ดาวน์โหลด PDF</button>
-                      <button type="button" className="tech-print-button tech-v13-line" disabled={printBusy||!!printPreview} onClick={()=>openSavedPrint(current,'line')}><Share2 size={16}/> แชร์ LINE คอม</button>
+                      {!repairMobileMode&&<button type="button" className="tech-print-button tech-v13-line" disabled={printBusy||!!printPreview} onClick={()=>openSavedPrint(current,'line')}><Share2 size={16}/> แชร์ LINE คอม</button>}
+                      {repairMobileMode?<button type="button" className="tech-print-button tech-v14-mobile" disabled={printBusy||!!printPreview} onClick={()=>openSavedPrint(current,'view')}><Smartphone size={16}/> แชร์ LINE มือถือ</button>:
+                        buildRepairMobileLink(current.id)?<a className="tech-print-button tech-v14-mobile" href={buildRepairMobileLink(current.id)} aria-disabled={printBusy||!!printPreview} onClick={e=>{if(printBusy||printPreview)e.preventDefault()}}><Smartphone size={16}/> แชร์ LINE มือถือ</a>:
+                        <button type="button" className="tech-print-button tech-v14-mobile" disabled title="ไม่พบ LIFF ID"><Smartphone size={16}/> แชร์ LINE มือถือ</button>}
                       <button type="button" className="tech-print-button tech-v13-view" disabled={printBusy||!!printPreview} onClick={()=>openSavedPrint(current)}><Eye size={16}/> {printBusy?'กำลังโหลด...':'ดูใบงาน A4'}</button>
                     </>
                   )}
@@ -2872,6 +2876,7 @@ useEffect(()=>{
           order={printPreview.order}
           units={printPreview.units}
           initialAction={printPreview.action}
+          repairMobileMode={repairMobileMode}
           onClose={() => setPrintPreview(null)}
         />
       )}

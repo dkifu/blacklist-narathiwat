@@ -177,3 +177,13 @@ export async function shareRepairDesktopV11(args){
  const outcome=await liff.shareTargetPicker([buildRepairFlexV11(args.order,snapshot)],{isMultiple:true})
  return outcome?.status==='success'?'accepted':'not-confirmed'
 }
+// VSS_REPAIR_MOBILE_V14: the LIFF entry initialized the SDK; reuse V11 JPEG preparation and Flex.
+export async function shareRepairMobileV14(args){
+ if(!liff.isInClient()||!liff.isLoggedIn())throw new Error('กรุณาเปิดใบงานในแอป LINE ด้วยปุ่มแชร์ LINE มือถือ')
+ checkPicker()
+ const snapshot=await prepareRepairShareV11(args)
+ args.onProgress?.('กำลังเปิด LINE...')
+ const outcome=await liff.shareTargetPicker([buildRepairFlexV11(args.order,snapshot)],{isMultiple:true})
+ return outcome?.status==='success'?'accepted':'not-confirmed'
+}
+

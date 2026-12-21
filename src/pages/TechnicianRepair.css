@@ -1157,4 +1157,8 @@
 .tech-detail-actions>.tech-v13-line:hover:not(:disabled){background:#147B4E}
 .tech-detail-actions>.tech-v13-view:hover:not(:disabled){background:#235D9B}
 @media(max-width:640px){.tech-detail-head{flex-wrap:wrap}.tech-detail-actions{justify-content:flex-start;gap:7px}.tech-detail-actions>.tech-print-button{flex:1 1 auto}}
+/* VSS_REPAIR_MOBILE_V14 */
+.tech-detail-actions>.tech-v14-mobile{background:#11685E;border-color:#52C8B6;text-decoration:none;cursor:pointer}
+.tech-detail-actions>.tech-v14-mobile:hover:not(:disabled){background:#11685E;filter:brightness(1.17)}
+.tech-detail-actions>.tech-v14-mobile[aria-disabled="true"]{opacity:.5;cursor:not-allowed}
 

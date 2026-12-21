@@ -22,7 +22,7 @@ import ServerMonitor from './pages/ServerMonitor'
 
 
 
-function App() {
+function App({repairMobileMode=false,mobileRepairLink=null}={}) { // VSS_REPAIR_MOBILE_V14
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
 
@@ -37,8 +37,8 @@ function App() {
 
   // CCTV_LINE_DEEP_LINK_V1: retain the requested case during normal VSS login.
   const [caseLink, setCaseLink] = useState(() => readCctvCaseLink(window.location.href))
-  const [repairLink, setRepairLink] = useState(() => readRepairOrderLink(window.location.href))
-  const [currentPage, setCurrentPage] = useState(() => repairLink ? 'technicianRepair' : caseLink ? 'dailyReport' : 'dashboard')
+  const [repairLink, setRepairLink] = useState(() => mobileRepairLink||readRepairOrderLink(window.location.href))
+  const [currentPage, setCurrentPage] = useState(() => (repairLink||repairMobileMode) ? 'technicianRepair' : caseLink ? 'dailyReport' : 'dashboard')
   const consumeRepairLink = useCallback(() => {
     clearRepairOrderLink()
     setRepairLink(null)
@@ -595,7 +595,7 @@ function App() {
                 (canUseAdminPages || isCenter)
               )
             ) ? (
-              <TechnicianRepair key={profile?.id} profile={profile} repairLink={repairLink} onRepairLinkConsumed={consumeRepairLink} />
+              <TechnicianRepair key={profile?.id} profile={profile} repairLink={repairLink} onRepairLinkConsumed={consumeRepairLink} repairMobileMode={repairMobileMode} />
             ) : currentPage === 'addVehicle' ? (
 
 

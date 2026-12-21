@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Printer, X, Copy, Share2, ImageDown, ExternalLink } from 'lucide-react'
+import { X, Copy, Share2, ImageDown, ExternalLink, Smartphone } from 'lucide-react'
 import './CctvRepairPrint.css'
 // VSS_REPAIR_PHOTOS_V1
 import RepairPhotoReport, { useSavedRepairPhotos } from './RepairPhotoReport'
 import { CenterEvidenceReport, useCenterEvidence } from './CenterRepairEvidence' // VSS_REPAIR_CENTER_EVIDENCE_V5
 import visionLogo from '../../assets/vision-logo.png'
-import { shareRepairDesktopV11 } from './repairReportShareV11' // VSS_REPAIR_SHARE_V11
+import { shareRepairDesktopV11, shareRepairMobileV14 } from './repairReportShareV11' // VSS_REPAIR_MOBILE_V14
+import { buildRepairMobileLink } from '../../lib/repairMobileLink'
+import { buildRepairOrderLink } from '../../lib/repairOrderLink'
 
 
 
@@ -167,6 +169,7 @@ export default function CctvRepairPrint({
   units = [],
   onClose,
   initialAction='view', // VSS_REPAIR_WORKFLOW_V13
+  repairMobileMode=false,
 }) {
   const [savedOrder, setSavedOrder] = useState(null)
   
@@ -323,9 +326,7 @@ export default function CctvRepairPrint({
   ========================================= */
 
   
-  const exportOnePagePdf = () => {
-    window.print()
-  }
+
 
   
 
@@ -350,26 +351,6 @@ const getRepairPapers = () => {
   return pages
 }
 const safeTicket = () => String(order.ticket_no || 'CCTV').replace(/[^a-zA-Z0-9_-]/g,'_')
-const saveRepairImagePng = async () => {
-  if(imageBusy)return
-  setImageBusy(true)
-  try {
-    const blobs=[]
-    for(const paper of getRepairPapers())blobs.push(await createRepairImage(paper))
-    let blob=blobs[0],name=`CCTV-Repair-${safeTicket()}.png`
-    if(blobs.length>1){
-      const {default:JSZip}=await import('jszip')
-      const zip=new JSZip()
-      blobs.forEach((b,i)=>zip.file(`CCTV-Repair-${safeTicket()}-page-${i+1}.png`,b))
-      blob=await zip.generateAsync({type:'blob'})
-      name=`CCTV-Repair-${safeTicket()}.zip`
-    }
-    const url=URL.createObjectURL(blob),a=document.createElement('a')
-    a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove()
-    setTimeout(()=>URL.revokeObjectURL(url),1500)
-  }catch(error){window.alert('บันทึกรูปไม่สำเร็จ: '+error.message)}
-  finally{setImageBusy(false)}
-}
 const downloadRepairPdf = async () => {
   if(imageBusy||lineShareLock.current)return
   initialActionStarted.current=true
@@ -419,7 +400,7 @@ const shareRepairLine = async () => {
   lineShareLock.current=true;setImageBusy(true);setLineStatus('')
   setLineProgress('กำลังเชื่อมต่อ LINE...')
   try{
-    const result=await shareRepairDesktopV11(shareArgs(setLineProgress))
+    const result=await (repairMobileMode?shareRepairMobileV14:shareRepairDesktopV11)(shareArgs(setLineProgress))
     if(result==='accepted')setLineStatus('LINE รับคำสั่งแชร์แล้ว กรุณาตรวจสอบในแชต')
     else if(result==='not-confirmed')setLineStatus('LINE ไม่ได้ยืนยันการส่ง')
   }catch(e){
@@ -492,23 +473,22 @@ const shareRepairLine = async () => {
           <div className="rp-v2-group rp-v2-export-group" aria-label="ส่งออกเอกสาร">
             <button type="button" className="rp-share-image-button" onClick={shareRepairLine}
               disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
-              <Share2 size={16}/> {lineProgress||'แชร์ LINE คอม'}
+              <Share2 size={16}/> {lineProgress||(repairMobileMode?'เลือกผู้รับ LINE':'แชร์ LINE คอม')}
             </button>
-            <button type="button" className="rp-save-image-button" onClick={saveRepairImagePng}
-              disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
-              <ImageDown size={16}/> {pageCount>1?'บันทึก ZIP':'บันทึก PNG'}
-            </button>
+            {!repairMobileMode&&(buildRepairMobileLink(order.id)?
+              <a className="rp-share-image-button" href={buildRepairMobileLink(order.id)}
+                style={{display:'inline-flex',alignItems:'center',gap:6,textDecoration:'none',color:'#fff',background:'#11685e'}}
+                aria-disabled={imageBusy} onClick={e=>{if(imageBusy)e.preventDefault()}}>
+                <Smartphone size={16}/> แชร์ LINE มือถือ
+              </a>:<button type="button" className="rp-share-image-button" disabled><Smartphone size={16}/> แชร์ LINE มือถือ</button>)}
             <button type="button" className="rp-print-button" onClick={downloadRepairPdf}
               disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
               <ImageDown size={16}/> {pdfProgress||'ดาวน์โหลด PDF'}
             </button>
-            <button type="button" className="rp-print-button" onClick={exportOnePagePdf}
-              disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
-              <Printer size={16}/> พิมพ์ / PDF
-            </button>
+
           </div>
           <a className="rp-external-browser-button"
-            href={(()=>{const url=new URL(window.location.href);url.searchParams.set('openExternalBrowser','1');return url.toString()})()}
+            href={(()=>{const url=new URL(repairMobileMode?buildRepairOrderLink(order.id):window.location.href);url.searchParams.set('openExternalBrowser','1');return url.toString()})()}
             target="_blank" rel="noopener noreferrer" title="เปิดในเบราว์เซอร์">
             <ExternalLink size={16}/> เปิดเบราว์เซอร์
           </a>
