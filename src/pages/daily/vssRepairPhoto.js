@@ -223,27 +223,21 @@ export function fitArea(a,w,h) {
   const cw=Math.min(w,h*a),ch=cw/a
   return cw*ch
 }
-// Optimize the two groups on a fixed A4 content area, preserving each aspect.
+// VSS_REPAIR_PHOTOS_V2 — equal comparison frames; only the orientation varies.
 export function bestRepairLayout(before,after,W=190,H=238) {
   const gaps=2, label=7
+  const n=before.length
+  const photos=[...before,...after]
   let best=null
-  for(const direction of ['row','column']) for(let split=35;split<=65;split+=5){
-    const ratio=split/100
-    const dimensions=direction==='row'
-      ? [[(W-gaps)*ratio,H-label],[(W-gaps)*(1-ratio),H-label]]
-      : [[W,(H-gaps)*ratio-label],[W,(H-gaps)*(1-ratio)-label]]
-    const choices=[before,after].map((items,index)=>{
-      const [w,h]=dimensions[index]
-      return ['row','column'].map(orientation=>{
-        const n=items.length
-        const cellW=orientation==='row'?(w-gaps*(n-1))/n:w
-        const cellH=orientation==='column'?(h-gaps*(n-1))/n:h
-        const score=items.reduce((sum,p)=>sum+fitArea(Number(p.width)/Number(p.height),cellW,cellH),0)
-        return {orientation,score}
-      }).sort((a,b)=>b.score-a.score)[0]
-    })
-    const score=choices[0].score+choices[1].score
-    if(!best||score>best.score)best={direction,split,before:choices[0].orientation,after:choices[1].orientation,score}
+  for(const direction of ['row','column']){
+    const w=direction==='row'?(W-gaps)/2:W
+    const h=direction==='row'?H-label:(H-gaps)/2-label
+    for(const orientation of ['row','column']){
+      const cellW=orientation==='row'?(w-gaps*(n-1))/n:w
+      const cellH=orientation==='column'?(h-gaps*(n-1))/n:h
+      const score=photos.reduce((sum,p)=>sum+fitArea(Number(p.width)/Number(p.height),cellW,cellH),0)
+      if(!best||score>best.score)best={direction,split:50,before:orientation,after:orientation,score}
+    }
   }
   return best
 }

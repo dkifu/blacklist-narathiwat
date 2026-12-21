@@ -1,5 +1,6 @@
 // VSS_REPAIR_PHOTOS_V1
 import { useEffect, useRef, useState } from 'react'
+import { Camera, Upload, Save, RefreshCw, X, Check } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { PHOTO_BUCKET, decodeRepairFile, exifTime, drawScaled, currentRepairFix, formatRepairTime,
   reverseRepairLocation, stampRepairPhoto } from './vssRepairPhoto'
@@ -201,21 +202,45 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
     <section className="vss-rp-photos">
       <div className="vss-rp-head">
         <h4>ภาพประกอบการซ่อม ({readyCount} ภาพ)</h4>
-        <button type="button" disabled={busy||loading||camera} onClick={reload}>โหลดใหม่</button>
+        <button type="button" className="vss-rp-icon-button vss-rp-refresh" disabled={busy||loading||camera} onClick={reload}><RefreshCw size={15}/> โหลดใหม่</button>
       </div>
       {error&&<div role="alert" className="vss-rp-error">{error}</div>}
       {notice&&<div role="status" className="vss-rp-notice">{notice}</div>}
       {editable&&<>
-        <div className="vss-rp-controls">
-          <label>ประเภทภาพ<select value={phase} onChange={e=>setPhase(e.target.value)} disabled={busy||camera}><option value="before">ก่อนซ่อม</option><option value="after">หลังซ่อม</option></select></label>
-          {!!units.length&&<label>จุดซ่อม (กำกับภาพ ไม่ใช่แหล่ง GPS)<select value={unit} onChange={e=>setUnit(e.target.value)} disabled={busy||camera}><option value="">ทั้งใบงาน / ไม่ระบุ</option>{units.map(u=><option key={u.id} value={u.id}>{u.unit_label||u.id}</option>)}</select></label>}
-          <button type="button" disabled={busy||loading||camera||pending.length>=10} onClick={startCamera}>เปิดกล้อง</button>
-          <button type="button" disabled={busy||loading||camera||pending.length>=10} onClick={()=>input.current?.click()}>อัปโหลดภาพ</button>
+        {/* VSS_REPAIR_PHOTOS_V2 — select phase, then capture/import. */}
+        <div className="vss-rp-capture-box">
+          <div className="vss-rp-phase" role="group" aria-label="ประเภทภาพ">
+            <button type="button" className={'vss-rp-phase-before'+(phase==='before'?' is-active':'')}
+              aria-pressed={phase==='before'} disabled={busy||camera} onClick={()=>setPhase('before')}>
+              {phase==='before'&&<Check size={16}/>} ก่อนซ่อม
+            </button>
+            <button type="button" className={'vss-rp-phase-after'+(phase==='after'?' is-active':'')}
+              aria-pressed={phase==='after'} disabled={busy||camera} onClick={()=>setPhase('after')}>
+              {phase==='after'&&<Check size={16}/>} หลังซ่อม
+            </button>
+          </div>
+          {!!units.length&&<label className="vss-rp-site">จุดซ่อม
+            <select value={unit} onChange={e=>setUnit(e.target.value)} disabled={busy||camera}>
+              <option value="">ทั้งใบงาน / ไม่ระบุ</option>
+              {units.map(u=><option key={u.id} value={u.id}>{u.unit_label||u.id}</option>)}
+            </select>
+          </label>}
+          <div className="vss-rp-capture-actions">
+            <button className="vss-rp-camera-action" type="button" disabled={busy||loading||camera||pending.length>=10} onClick={startCamera}>
+              <Camera size={22}/> <span>ถ่ายภาพ</span>
+            </button>
+            <button className="vss-rp-upload-action" type="button" disabled={busy||loading||camera||pending.length>=10} onClick={()=>input.current?.click()}>
+              <Upload size={22}/> <span>อัปโหลดภาพ</span>
+            </button>
+          </div>
           <input ref={input} hidden type="file" accept="image/*" multiple onChange={acceptFiles}/>
         </div>
         {camera&&<div className="vss-rp-camera">
           <video ref={video} autoPlay muted playsInline/>
-          <div className="vss-rp-controls"><button type="button" onClick={capture} disabled={busy}>ถ่ายภาพ + GPS</button><button type="button" onClick={stopCamera} disabled={busy}>ปิดกล้อง</button></div>
+          <div className="vss-rp-shutter-row">
+            <button type="button" className="vss-rp-shutter" onClick={capture} disabled={busy} aria-label="ถ่ายภาพและรับ GPS"><Camera size={27}/></button>
+            <button type="button" className="vss-rp-icon-button" onClick={stopCamera} disabled={busy}><X size={17}/> ปิดกล้อง</button>
+          </div>
         </div>}
         {busy&&<p role="status">กำลังประมวลผล / บันทึกภาพ กรุณารอสักครู่…</p>}
         {!!pending.length&&<>
@@ -230,7 +255,7 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
               <button type="button" disabled={busy} onClick={()=>{freePreview(item.preview);setPending(old=>old.filter(x=>x.key!==item.key))}}>นำออกจากชุด</button>
             </div>)}
           </div>
-          <button className="vss-rp-primary" type="button" disabled={busy||camera||loading} onClick={saveImages}>บันทึกภาพที่ตรวจสอบแล้ว</button>
+          <button className="vss-rp-primary vss-rp-save-photos vss-rp-icon-button" type="button" disabled={busy||camera||loading} onClick={saveImages}><Save size={20}/> บันทึกภาพ ({pending.length})</button>
         </>}
         <div className="vss-rp-selection">
           <strong>เลือกภาพสำหรับรายงาน A4 หน้า 2</strong>
@@ -238,7 +263,7 @@ export default function RepairPhotoPanel({order,units=[],editable=false}) {
             {[1,2].map(n=><label key={n}><input type="radio" name={'vss-rp-mode-'+orderId} checked={mode===n} disabled={busy||loading} onChange={()=>{setMode(n);setPicks(old=>({before:old.before.slice(0,n),after:old.after.slice(0,n)}))}}/> ก่อน {n} + หลัง {n}</label>)}
           </div>
           <small>ก่อนซ่อม {picks.before.length}/{mode} · หลังซ่อม {picks.after.length}/{mode} ภาพ — เลือกใหม่ได้ ภาพอื่นไม่ถูกลบ</small>
-          <button type="button" className="vss-rp-primary" disabled={loading||busy||picks.before.length!==mode||picks.after.length!==mode} onClick={saveSelection}>บันทึกภาพสำหรับรายงาน</button>
+          <button type="button" className="vss-rp-report-save vss-rp-icon-button" disabled={loading||busy||picks.before.length!==mode||picks.after.length!==mode} onClick={saveSelection}><Check size={18}/> บันทึกภาพสำหรับรายงาน</button>
         </div>
       </>}
       {loading?<p>กำลังโหลดภาพหลักฐาน…</p>:['before','after'].map(kind=><div key={kind}>

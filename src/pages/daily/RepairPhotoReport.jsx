@@ -53,7 +53,7 @@ export function useSavedRepairPhotos(orderId, status) {
 export default function RepairPhotoReport({paperRef,order,submitted,before,after}) {
   const layout=useMemo(()=>bestRepairLayout(before,after),[before,after])
   const row=layout.direction==='row'
-  const template=`minmax(0,${layout.split}fr) minmax(0,${100-layout.split}fr)`
+  const template='minmax(0,1fr) minmax(0,1fr)' // VSS_REPAIR_PHOTOS_V2
   const group=(photos,kind,title)=>(
     <section className="rp-photo-group">
       <h3>{title}</h3>

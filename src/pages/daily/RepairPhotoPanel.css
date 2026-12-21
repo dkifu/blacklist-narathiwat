@@ -21,3 +21,26 @@
 .vss-rp-notice{color:#d1fae5;background:#14532d;padding:7px;border-radius:5px}
 .vss-rp-warn{color:#f59e0b}
 @media(max-width:600px){.vss-rp-card img{height:130px}.vss-rp-photos{padding:8px}.vss-rp-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* VSS_REPAIR_PHOTOS_V2 */
+.vss-rp-photos .vss-rp-icon-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-weight:600}
+.vss-rp-capture-box{display:grid;gap:12px;padding:12px;border:1px solid #47556988;border-radius:10px;background:#14203366}
+.vss-rp-phase,.vss-rp-capture-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.vss-rp-photos .vss-rp-phase button{display:flex;align-items:center;justify-content:center;gap:7px;min-height:44px;font-weight:700;border:1px solid #64748b;background:#1e293b;color:#cbd5e1}
+.vss-rp-photos .vss-rp-phase-before.is-active{background:#783e0e;border-color:#fbbf24;color:#fff6db}
+.vss-rp-photos .vss-rp-phase-after.is-active{background:#145b42;border-color:#34d399;color:#ecfdf5}
+.vss-rp-site{display:grid;gap:6px;color:#cbd5e1;font-size:12px}
+.vss-rp-photos .vss-rp-site select{width:100%;min-height:40px;background:#172436}
+.vss-rp-photos .vss-rp-capture-actions button{display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;font-size:14px;font-weight:700;border-radius:8px}
+.vss-rp-photos .vss-rp-camera-action{background:#2563a9;border-color:#60a5fa;color:#fff}
+.vss-rp-photos .vss-rp-upload-action{background:#334155;border-color:#8494a9;color:#fff}
+.vss-rp-shutter-row{display:flex;gap:12px;align-items:center;justify-content:center;padding:8px}
+.vss-rp-photos .vss-rp-shutter{display:grid;place-items:center;background:#fff;color:#172033;border:4px solid #93c5fd;border-radius:50%;width:64px;height:64px;padding:0;flex:none}
+.vss-rp-photos .vss-rp-save-photos{background:#167645;border-color:#34d399;min-height:46px}
+.vss-rp-photos .vss-rp-report-save{background:#1e466a;border-color:#60a5fa;color:#fff;min-height:42px}
+.vss-rp-photos .vss-rp-refresh{background:#29384c;border-color:#64748b}
+.vss-rp-grid{grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr))}
+.vss-rp-card button{min-height:38px}
+.vss-rp-card button[aria-pressed="true"]{background:#145b42;border-color:#34d399;color:#fff}
+@media(max-width:600px){.vss-rp-capture-box{padding:9px}.vss-rp-photos .vss-rp-capture-actions button{flex-direction:column;gap:5px;min-height:68px}.vss-rp-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+

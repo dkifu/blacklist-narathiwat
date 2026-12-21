@@ -356,14 +356,15 @@ const saveRepairImagePng = async () => {
   }catch(error){window.alert('บันทึกรูปไม่สำเร็จ: '+error.message)}
   finally{setImageBusy(false)}
 }
-const copyRepairImage = async () => {
+const copyRepairImage = async (mode='both') => {
   if(imageBusy)return
   if(!navigator.clipboard?.write||typeof ClipboardItem==='undefined'){
     window.alert('เบราว์เซอร์นี้ไม่รองรับการคัดลอกรูป');return
   }
   setImageBusy(true)
   try {
-    const pages=getRepairPapers()
+    const pages=mode==='page1'?[paperRef.current]:mode==='page2'?[photoPaperRef.current]:getRepairPapers()
+    if(pages.some(p=>!p))throw new Error('ไม่พบหน้าที่เลือก')
     // Experimental: request two independent image/png ClipboardItems in one call.
     // Do NOT silently merge or copy only page one on failure.
     const jobs=pages.map(createRepairImage)
@@ -372,7 +373,7 @@ const copyRepairImage = async () => {
     await navigator.clipboard.write(jobs.map(job=>new ClipboardItem({'image/png':job})))
     window.alert(pages.length===2
       ? 'ส่งคำสั่งคัดลอก 2 ภาพแยกแล้ว กรุณาวางใน LINE และตรวจสอบว่าครบทั้ง 2 หน้า (ขึ้นอยู่กับระบบ Clipboard/LINE)'
-      : 'คัดลอกรูปใบงานสำเร็จ เปิด LINE แล้วกด Ctrl+V ได้เลย')
+      : `คัดลอกหน้า ${mode==='page2'?2:1} สำเร็จ เปิด LINE แล้ววางภาพได้เลย`)
   }catch(error){window.alert('คัดลอกไม่สำเร็จ: '+error.message+' | ยังไม่ได้รวมภาพหรือเปลี่ยนเป็นวิธีอื่น')}
   finally{setImageBusy(false)}
 }
@@ -401,102 +402,66 @@ const shareRepairImage = async () => {
           TOOLBAR
       ===================================== */}
 
-      <div className="rp-toolbar">
-        <div className="rp-toolbar-copy">
-          <strong>พรีวิวใบแจ้งซ่อม A4</strong>
-
-          <small>
-            {photoReport.error
-              ? `โหลดภาพรายงานไม่สำเร็จ: ${photoReport.error}`
-              : photoReport.loading
-                ? 'กำลังโหลดภาพประกอบรายงาน...'
-                : savedOrderError
-              ? `โหลดผลซ่อมไม่สำเร็จ: ${savedOrderError}`
-              : loadingSavedOrder
-                ? 'กำลังโหลดผลซ่อมล่าสุด...'
-                : 'ข้อมูลจากใบงานที่บันทึกไว้ใน Supabase'}
-          </small>
+      {/* VSS_REPAIR_PHOTOS_V2 — grouped responsive toolbar */}
+      <div className="rp-toolbar rp-toolbar-v2">
+        <div className="rp-toolbar-heading">
+          <div className="rp-toolbar-copy">
+            <strong>พรีวิวใบแจ้งซ่อม A4</strong>
+            <small>
+              {photoReport.error
+                ? `โหลดภาพรายงานไม่สำเร็จ: ${photoReport.error}`
+                : photoReport.loading
+                  ? 'กำลังโหลดภาพประกอบรายงาน...'
+                  : savedOrderError
+                    ? `โหลดผลซ่อมไม่สำเร็จ: ${savedOrderError}`
+                    : loadingSavedOrder
+                      ? 'กำลังโหลดผลซ่อมล่าสุด...'
+                      : imageBusy ? 'กำลังสร้างภาพ...' : hasPhotoReport ? 'เอกสาร 2 หน้า' : 'เอกสาร 1 หน้า'}
+            </small>
+          </div>
+          <button type="button" className="rp-v2-close" onClick={onClose} aria-label="ปิดพรีวิว">
+            <X size={18} /> ปิด
+          </button>
         </div>
 
-        <div className="rp-toolbar-actions">
-
-        
-          <a
-            className="rp-external-browser-button"
-            href={(() => {
-              const url = new URL(window.location.href)
-              url.searchParams.set('openExternalBrowser', '1')
-              return url.toString()
-            })()}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <ExternalLink size={17} />
-            เปิดในเบราว์เซอร์
+        <div className="rp-toolbar-actions rp-v2-actions">
+          <div className="rp-v2-group rp-v2-copy-group" aria-label="คัดลอกภาพรายงาน">
+            <button type="button" className="rp-copy-image-button"
+              onClick={()=>copyRepairImage('page1')}
+              disabled={imageBusy||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
+              <Copy size={16}/> คัดลอกหน้า 1
+            </button>
+            <button type="button" className="rp-copy-image-button"
+              onClick={()=>copyRepairImage('page2')}
+              disabled={imageBusy||photoReport.loading||!!photoReport.error||!hasPhotoReport||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
+              <Copy size={16}/> คัดลอกหน้า 2
+            </button>
+            <button type="button" className="rp-copy-image-button rp-v2-copy-both"
+              title="ทดลองคัดลอก PNG สองภาพแยกกัน ขึ้นกับระบบ Clipboard/LINE"
+              onClick={()=>copyRepairImage('both')}
+              disabled={imageBusy||photoReport.loading||!!photoReport.error||!hasPhotoReport||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
+              <Copy size={16}/> คัดลอก 2 ภาพ
+            </button>
+          </div>
+          <div className="rp-v2-group rp-v2-export-group" aria-label="ส่งออกเอกสาร">
+            <button type="button" className="rp-share-image-button" onClick={shareRepairImage}
+              disabled={imageBusy||photoReport.loading||!!photoReport.error||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
+              <Share2 size={16}/> แชร์ LINE
+            </button>
+            <button type="button" className="rp-save-image-button" onClick={saveRepairImagePng}
+              disabled={imageBusy||photoReport.loading||!!photoReport.error||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
+              <ImageDown size={16}/> {hasPhotoReport?'บันทึก ZIP':'บันทึก PNG'}
+            </button>
+            <button type="button" className="rp-print-button" onClick={exportOnePagePdf}
+              disabled={imageBusy||photoReport.loading||!!photoReport.error||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
+              <Printer size={16}/> พิมพ์ / PDF
+            </button>
+          </div>
+          <a className="rp-external-browser-button"
+            href={(()=>{const url=new URL(window.location.href);url.searchParams.set('openExternalBrowser','1');return url.toString()})()}
+            target="_blank" rel="noopener noreferrer" title="เปิดในเบราว์เซอร์">
+            <ExternalLink size={16}/> เปิดเบราว์เซอร์
           </a>
-
-
-        <button
-          type="button"
-          className="rp-copy-image-button"
-          onClick={copyRepairImage}
-          disabled={
-            imageBusy || photoReport.loading || !!photoReport.error ||
-            loadingSavedOrder ||
-            (isClosed && (!savedOrder || !!savedOrderError))
-          }
-        >
-          <Copy size={17} />
-          {imageBusy ? 'กำลังสร้างรูป...' : hasPhotoReport ? 'คัดลอก 2 ภาพแยก (ทดลอง)' : 'คัดลอกรูปใบงาน'}
-        </button>
-
-        <button
-          type="button"
-          className="rp-share-image-button"
-          onClick={shareRepairImage}
-          disabled={
-            imageBusy || photoReport.loading || !!photoReport.error ||
-            loadingSavedOrder ||
-            (isClosed && (!savedOrder || !!savedOrderError))
-          }
-        >
-          <Share2 size={17} />
-          แชร์รูป (เลือก LINE)
-        </button>
-
-        <button
-          type="button"
-          className="rp-save-image-button"
-          onClick={saveRepairImagePng}
-          disabled={
-            imageBusy || photoReport.loading || !!photoReport.error ||
-            loadingSavedOrder ||
-            (isClosed && (!savedOrder || !!savedOrderError))
-          }
-        >
-          <ImageDown size={17} />
-          {hasPhotoReport ? 'บันทึก 2 PNG (ZIP)' : 'บันทึกรูป PNG'}
-        </button>
-          
-          
-        <button
-          type="button"
-          className="rp-print-button"
-          onClick={exportOnePagePdf}
-          disabled={imageBusy || photoReport.loading || !!photoReport.error || loadingSavedOrder || (isClosed && (!savedOrder || !!savedOrderError))}
-        >
-          <Printer size={17} />
-          พิมพ์ / บันทึก PDF คมชัด
-        </button>
-
-
-          <button
-            type="button"
-            onClick={onClose}
-          >
-            <X size={17} />
-            ปิด
-          </button>
         </div>
       </div>
 
