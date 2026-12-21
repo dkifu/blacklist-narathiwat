@@ -1,5 +1,6 @@
 // VSS_REPAIR_SHARE_V7
 import {supabase} from '../../lib/supabase'
+import liff from '@line/liff' // VSS_REPAIR_SHARE_V8
 export const SHARE_BUCKET='vss-repair-report-shares'
 const LIMIT=50*1024*1024
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -96,7 +97,28 @@ const upload=async(id,name,blob)=>{
   const {error}=await supabase.storage.from(SHARE_BUCKET).upload(id+'/'+name,blob,{contentType:blob.type,cacheControl:'0',upsert:false})
   if(error)throw error
 }
-export async function createRepairSnapshot({order,kinds,papers,render,onProgress}){
+// Keep Flex images within LINE's 1024 x 1024 limit; PDF/ZIP keep original A4 render.
+async function repairLinePreview(blob){
+  const url=URL.createObjectURL(blob)
+  try{
+    const image=new Image()
+    image.src=url
+    await image.decode()
+    if(!image.naturalWidth||!image.naturalHeight)throw new Error('ไม่สามารถอ่านภาพรายงาน')
+    const canvas=document.createElement('canvas')
+    const scale=Math.min(1,1024/Math.max(image.naturalWidth,image.naturalHeight))
+    canvas.width=Math.max(1,Math.round(image.naturalWidth*scale))
+    canvas.height=Math.max(1,Math.round(image.naturalHeight*scale))
+    const ctx=canvas.getContext('2d')
+    ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height)
+    ctx.drawImage(image,0,0,canvas.width,canvas.height)
+    const output=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
+    if(!output?.size||output.size>10*1024*1024)throw new Error('ภาพสำหรับ LINE มีขนาดเกินกำหนด')
+    return output
+  }finally{URL.revokeObjectURL(url)}
+}
+
+export async function createRepairSnapshot({order,kinds,papers,render,onProgress,forLine=false}){
   if(!validKinds(kinds)||papers.length!==kinds.length)throw new Error('จำนวนหน้ารายงานไม่ถูกต้อง')
   const pages=[]
   for(let i=0;i<papers.length;i++){
@@ -124,7 +146,7 @@ export async function createRepairSnapshot({order,kinds,papers,render,onProgress
   try{
     for(let i=0;i<pages.length;i++){
       onProgress?.('กำลังบันทึกภาพหน้า '+(i+1)+'/'+pages.length)
-      await upload(id,'page-'+(i+1)+'.png',pages[i])
+      await upload(id,'page-'+(i+1)+'.png',forLine?await repairLinePreview(pages[i]):pages[i])
     }
     onProgress?.('กำลังบันทึก PDF และ ZIP')
     await upload(id,'report.pdf',pdfBlob);await upload(id,'report.zip',zipBlob)
@@ -134,14 +156,15 @@ export async function createRepairSnapshot({order,kinds,papers,render,onProgress
     manifest.pdf=await signedFile(id,'report.pdf',ttl());manifest.zip=await signedFile(id,'report.zip',ttl())
     // JSON manifest itself contains only time-limited URLs; it is stored in the same private snapshot bucket.
     await upload(id,'manifest.json',new Blob([JSON.stringify(manifest)],{type:'application/json'}))
-    const manifestUrl=await signedFile(id,'manifest.json',ttl())
-    const link=viewerLink(manifestUrl)
+    // V8: no recipient-facing manifest URL; old V7 viewer remains compatible.
+    const manifestUrl=forLine?null:await signedFile(id,'manifest.json',ttl())
+    const link=forLine?null:viewerLink(manifestUrl)
     if(await rpc('finish',{p_id:id})!==true)throw new Error('ฐานข้อมูลไม่ยืนยันชุดรายงาน')
     return {id,manifest:validateManifest(manifest,id),manifestUrl,link}
   }catch(e){
     let cleanupError
     try{await revokeShare(id)}catch(err){cleanupError=err}
-    if(cleanupError)throw new Error((e.message||String(e))+' · มีชุดไฟล์ค้าง กรุณาลองยกเลิกลิงก์ในรายการ')
+    if(cleanupError)throw new Error((e.message||String(e))+' · ระบบจะล้างไฟล์ค้างอัตโนมัติ')
     throw e
   }
 }
@@ -156,33 +179,59 @@ const uri=(label,url)=>{
   if(new URL(url).protocol!=='https:'||url.length>1000)throw new Error('LINE URL ไม่ถูกต้องหรือยาวเกิน 1000 ตัวอักษร')
   return {type:'uri',label,uri:url}
 }
-const iconFile=k=>new URL('vss-repair-share-'+k+'.png',viewerBase()).href
 export function buildRepairFlex(s){
-  const m=s.manifest,all=viewerLink(s.manifestUrl)
+  const m=s.manifest
   const tx=(text,extra={})=>({type:'text',text:String(text),wrap:true,...extra})
   const cards=m.pages.map(p=>({
     type:'box',layout:'vertical',flex:1,spacing:'xs',contents:[
-      {type:'image',url:iconFile(p.kind),size:'full',aspectRatio:'210:297',aspectMode:'fit',action:uri('เปิดหน้า '+p.number,viewerLink(s.manifestUrl,p.number))},
+      {type:'image',url:p.url,size:'full',aspectRatio:'70:99',aspectMode:'fit',backgroundColor:'#F1F5F9',
+        action:uri('ดูภาพหน้า '+p.number,p.url)},
       tx('หน้า '+p.number,{size:'xs',align:'center',weight:'bold',color:'#172C45'}),
-      tx(pageLabel(p.kind),{size:'xxs',align:'center',color:'#526479',action:uri('เปิดหน้า '+p.number,viewerLink(s.manifestUrl,p.number))})
+      tx(pageLabel(p.kind),{size:'xxs',align:'center',color:'#526479'})
     ]
   }))
   const button=(label,url,color)=>({type:'button',style:'primary',height:'sm',color,action:uri(label,url)})
-  return {type:'flex',altText:'ใบแจ้งซ่อม '+m.ticket+' · '+m.pages.length+' หน้า',contents:{
+  return {type:'flex',altText:'ใบแจ้งซ่อม '+m.ticket+' · '+m.team+' · '+m.pages.length+' หน้า',contents:{
     type:'bubble',size:'mega',
-    header:{type:'box',layout:'vertical',backgroundColor:'#19334D',paddingAll:'14px',contents:[
-      tx('VISION',{weight:'bold',size:'xl',color:'#FFFFFF'}),tx('รายงานผลการซ่อม CCTV',{size:'sm',weight:'bold',color:'#FFFFFF'}),tx(m.team,{size:'md',weight:'bold',color:'#C6F6D5'})
+    header:{type:'box',layout:'vertical',backgroundColor:'#172C45',paddingAll:'16px',spacing:'xs',contents:[
+      tx(m.team,{weight:'bold',size:'lg',color:'#FFFFFF'}),
+      tx('รายงานผลการซ่อม CCTV',{size:'sm',weight:'bold',color:'#A5C9EE'}),
+      tx(m.ticket+' · '+m.center,{size:'xs',color:'#FFFFFF'})
     ]},
     body:{type:'box',layout:'vertical',spacing:'md',contents:[
-      tx(m.ticket,{size:'lg',weight:'bold',color:'#172C45'}),tx(m.center,{size:'sm',color:'#475569'}),
-      {type:'separator'},{type:'box',layout:'horizontal',spacing:'sm',contents:cards},
-      tx('แตะภาพเพื่อเปิดรายงานขนาดเต็ม',{size:'xs',align:'center',color:'#475569'}),
-      tx('เปิดดูได้ถึง '+fmtShareDate(m.expires_at),{size:'xxs',color:'#64748B'})
+      {type:'box',layout:'horizontal',spacing:'sm',contents:cards},
+      tx('แตะภาพเพื่อดูขนาดใหญ่',{size:'xs',align:'center',color:'#64748B'}),
+      tx('เปิดดูได้ถึง '+fmtShareDate(m.expires_at),{size:'xxs',align:'center',color:'#64748B'})
     ]},
     footer:{type:'box',layout:'vertical',spacing:'sm',contents:[
-      button('ดูรายงานทั้งหมด',all,'#168B55'),
-      button('ดาวน์โหลด PDF',downloadUrl(m.pdf,fileName(m.ticket,'report.pdf')),'#2563EB'),
-      button('ดาวน์โหลดภาพ ZIP',downloadUrl(m.zip,fileName(m.ticket,'images.zip')),'#475569')
+      button('ดาวน์โหลด PDF',downloadUrl(m.pdf,fileName(m.ticket,'report.pdf')),'#168B55'),
+      button('ดาวน์โหลด ZIP',downloadUrl(m.zip,fileName(m.ticket,'images.zip')),'#2563EB')
     ]}
   }}
+}
+
+// Same LIFF flow as CctvRequestLineShare.jsx: init/login/check, then render
+// and upload automatically, then recipient picker, all from the one button.
+export async function shareRepairReportLine({order,kinds,papers,render,onProgress}){
+  let snapshot=null,pickerStarted=false
+  try{
+    const liffId=import.meta.env.VITE_LIFF_ID
+    if(!liffId)throw new Error('ไม่พบ VITE_LIFF_ID')
+    await liff.init({liffId})
+    if(!liff.isLoggedIn()){
+      liff.login({redirectUri:window.location.href})
+      return 'login'
+    }
+    if(!liff.isApiAvailable('shareTargetPicker'))throw new Error('บัญชี LIFF ยังไม่รองรับ shareTargetPicker')
+    snapshot=await createRepairSnapshot({order,kinds,papers,render,onProgress,forLine:true})
+    const flex=buildRepairFlex(snapshot)
+    onProgress?.('กำลังเปิด LINE...')
+    pickerStarted=true
+    const outcome=await liff.shareTargetPicker([flex],{isMultiple:true})
+    return outcome?.status==='success'?'success':'not-confirmed'
+  }catch(e){
+    if(snapshot&&!pickerStarted){try{await revokeShare(snapshot.id)}catch{}}
+    // Never delete if picker may have delivered the card.
+    throw e
+  }
 }

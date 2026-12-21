@@ -6,7 +6,7 @@ import './CctvRepairPrint.css'
 import RepairPhotoReport, { useSavedRepairPhotos } from './RepairPhotoReport'
 import { CenterEvidenceReport, useCenterEvidence } from './CenterRepairEvidence' // VSS_REPAIR_CENTER_EVIDENCE_V5
 import visionLogo from '../../assets/vision-logo.png'
-import RepairReportSharePanel from './RepairReportSharePanel' // VSS_REPAIR_SHARE_V7
+import { shareRepairReportLine } from './repairReportShare' // VSS_REPAIR_SHARE_V8
 
 
 
@@ -180,7 +180,8 @@ export default function CctvRepairPrint({
   const reportLoading=photoReport.loading||centerReport.loading
   const reportError=photoReport.error||centerReport.error
   const pageCount=1+Number(hasPhotoReport)+Number(hasCenterReport)
-  const [showFlexShare,setShowFlexShare]=useState(false)
+  const lineShareLock=useRef(false)
+  const [lineProgress,setLineProgress]=useState('')
 
   const [loadingSavedOrder, setLoadingSavedOrder] = useState(false)
   const [savedOrderError, setSavedOrderError] = useState('')
@@ -383,6 +384,28 @@ const copyRepairImage = async (paper,page) => {
 }
 
 
+// VSS_REPAIR_SHARE_V8 — single click, same LIFF flow as CCTV Requests.
+const shareRepairLine = async () => {
+  if(imageBusy||lineShareLock.current)return
+  lineShareLock.current=true
+  setImageBusy(true)
+  setLineProgress('กำลังเชื่อมต่อ LINE...')
+  try{
+    const result=await shareRepairReportLine({
+      order,kinds:['order',...(hasPhotoReport?['technician']:[]),...(hasCenterReport?['center']:[])],
+      papers:getRepairPapers(),render:createRepairImage,onProgress:setLineProgress
+    })
+    if(result==='success')window.alert('แชร์ LINE สำเร็จ')
+  }catch(e){
+    const message=String(e?.message||e).replace(/https?:[^\s]+/g,'[URL]').slice(0,500)
+    window.alert('แชร์ LINE ไม่สำเร็จ: '+message)
+  }finally{
+    lineShareLock.current=false
+    setLineProgress('')
+    setImageBusy(false)
+  }
+}
+
   return createPortal(
     <div
       className="rp-overlay"
@@ -435,9 +458,9 @@ const copyRepairImage = async (paper,page) => {
             </button>}
           </div>
           <div className="rp-v2-group rp-v2-export-group" aria-label="ส่งออกเอกสาร">
-            <button type="button" className="rp-share-image-button" onClick={()=>setShowFlexShare(v=>!v)}
+            <button type="button" className="rp-share-image-button" onClick={shareRepairLine}
               disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
-              <Share2 size={16}/> แชร์ LINE Flex ({pageCount} หน้า)
+              <Share2 size={16}/> {lineProgress||'แชร์ LINE'}
             </button>
             <button type="button" className="rp-save-image-button" onClick={saveRepairImagePng}
               disabled={imageBusy||reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}>
@@ -454,11 +477,7 @@ const copyRepairImage = async (paper,page) => {
             <ExternalLink size={16}/> เปิดเบราว์เซอร์
           </a>
         </div>
-        {showFlexShare&&<RepairReportSharePanel key={order.id} order={order}
-          kinds={['order',...(hasPhotoReport?['technician']:[]),...(hasCenterReport?['center']:[])]}
-          getPapers={getRepairPapers} render={createRepairImage} onBusy={setImageBusy}
-          disabled={reportLoading||!!reportError||loadingSavedOrder||(isClosed&&(!savedOrder||!!savedOrderError))}
-          onClose={()=>setShowFlexShare(false)}/>}
+
       </div>
 
       {/* =====================================
