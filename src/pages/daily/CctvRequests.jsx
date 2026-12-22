@@ -312,6 +312,11 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
   const [lprSelections,setLprSelections] = useState(newLprSelections)
   const [lprSavedSelections,setLprSavedSelections] = useState(newLprSelections)
   const [lprRefresh,setLprRefresh] = useState(0)
+  // CCTV_LPR_OPTIONAL_NATIONAL_UNIT_V1
+  const [lprOptionalOpen,setLprOptionalOpen] = useState(false)
+  const lprOptional = Number(form.event_type_code)===4 && lpaSubtype==='LPR' &&
+    Boolean(form.national_cctv_unit) && form.national_cctv_unit!=='ป้องกันปราบปราม'
+  useEffect(()=>{setLprOptionalOpen(false)},[form.event_type_code,lpaSubtype,form.national_cctv_unit])
   // CCTV_REQUESTS_IMAGE_PREVIEW_V1: private image thumbnails and viewer
   const [evidenceThumbs, setEvidenceThumbs] = useState({})
   const [evidenceViewerId, setEvidenceViewerId] = useState(null)
@@ -377,7 +382,7 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
   const persistedVisibleFiles = caseFiles.filter(f=>!isRevision||!pendingDeletes.includes(f.id))
   const pickedDownloads = persistedVisibleFiles.filter(f=>downloadIds.includes(f.id))
   const pickedBytes = pickedDownloads.reduce((n,f)=>n+Number(f.file_size_bytes||0),0)
-  const resetRevision = () => {setFileMode('');setFieldIssues({});setMonthlyState({caseId:null,row:null,error:''});setMonthlyRefresh(n=>n+1);setEditingSubmitted(false);setPendingAdds([]);setPendingDeletes([]);setDownloadIds([]);setNewOfficer(false);setOfficerEdit(null);setOfficerEditError('')}
+  const resetRevision = () => {setLprOptionalOpen(false);setFileMode('');setFieldIssues({});setMonthlyState({caseId:null,row:null,error:''});setMonthlyRefresh(n=>n+1);setEditingSubmitted(false);setPendingAdds([]);setPendingDeletes([]);setDownloadIds([]);setNewOfficer(false);setOfficerEdit(null);setOfficerEditError('')}
   useEffect(()=>{
     const entries=pendingAdds.filter(f=>f.file_type==='image'||f.file_type==='lpr_report').map(f=>[f.id,URL.createObjectURL(f.file)])
     setPendingThumbs(Object.fromEntries(entries))
@@ -1810,13 +1815,30 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
       {sectionFooter('evidence')}
 </div>
             {Number(form.event_type_code) === 4 && lpaSubtype === 'LPR' && (
-        <CctvLprMonthlyReport
+        lprOptional && !lprOptionalOpen && !(isRevision && editingSubmitted==='lpr') ? (
+          <div className="cr-panel">
+            <div className="cr-section-head">
+              <h3>4. รายงานภาพ LPR พิเศษ (สะสมรายเดือน)</h3>
+              <button type="button" className="cr-btn" aria-expanded={false}
+                disabled={Boolean(busy)} onClick={()=>setLprOptionalOpen(true)}>
+                ▾ เปิดหัวข้อ 4
+              </button>
+            </div>
+            <p className="cr-muted">ไม่บังคับจัดทำรายงาน LPR สำหรับ CCTV แห่งชาติประเภทนี้</p>
+          </div>
+        ) : <CctvLprMonthlyReport
           supabase={supabase} bucket={BUCKET}
           active={active} caseFiles={revisionFiles} evidenceThumbs={{...evidenceThumbs,...pendingThumbs}}
           selections={lprSelections} setSelections={setLprSelections}
           reportRef={lprReportRef} onGenerate={lprImage} onCopy={lprCopy}
           canGenerate={canGenerateLpr} canCopy={canRenderLpr} readOnly={lprReadOnly}
-          sectionActions={sectionActions('lpr')}
+          sectionActions={lprOptional ? <>
+            {sectionActions('lpr')}
+            {!(isRevision && editingSubmitted==='lpr') && <button type="button" className="cr-btn"
+              aria-expanded={true} disabled={Boolean(busy)} onClick={()=>setLprOptionalOpen(false)}>
+              ▴ พับหัวข้อ 4
+            </button>}
+          </> : sectionActions('lpr')}
           sectionFooter={sectionFooter('lpr')}
           pendingReports={isRevision&&editingSubmitted==='lpr'?pendingAdds:[]}
           onRemovePendingReport={stageRevisionDelete}
