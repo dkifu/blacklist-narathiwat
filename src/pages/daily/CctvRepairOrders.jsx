@@ -21,6 +21,8 @@ import { supabase } from '../../lib/supabase'
 import './CctvRepairOrders.css'
 
 import CctvRepairPrint from './CctvRepairPrint'
+import ManualRepairPicker from './ManualRepairPicker'
+import {repairCount,manualCount,repairCameras} from './repairCameraHelpers'
 
 /* =========================================
 
@@ -1135,6 +1137,26 @@ export default function CctvRepairOrders({ profile, initialSelection }) {
 
 }
 
+  async function addManualCameras(ids,reason) {
+    if(!canAddToCurrentOrder||busy)return false
+    let success=false
+    await runAction(async()=>{
+      const {error}=await supabase.rpc(
+        'vss_repair_add_manual_cameras',{
+          p_order_id:Number(currentOrder.id),
+          p_camera_ids:ids,
+          p_reason:reason
+        }
+      )
+      if(error)throw error
+      await loadOrderUnits(currentOrder.id)
+      setAvailableRevision(n=>n+1)
+      setMessage('เพิ่มกล้องที่ต้องการแจ้งซ่อมเรียบร้อยแล้ว')
+      success=true
+    })
+    return success
+  }
+
   function addUnit(unit) {
 
     if (!canAddToCurrentOrder || busy) return
@@ -1248,7 +1270,7 @@ function saveDraftInfo() {
 
       throw new Error(
 
-        'วันที่กล้องดับไม่ถูกต้อง กรุณาระบุเป็น วว/ดด/พ.ศ. เช่น 21/10/2569'
+        'วันที่พบปัญหาไม่ถูกต้อง กรุณาระบุเป็น วว/ดด/พ.ศ. เช่น 21/10/2569'
 
       )
 
@@ -1256,7 +1278,7 @@ function saveDraftInfo() {
 
     if (!outageTime) {
 
-      throw new Error('กรุณาระบุเวลาที่กล้องดับ')
+      throw new Error('กรุณาระบุเวลาที่พบปัญหา')
 
     }
 
@@ -1266,7 +1288,7 @@ function saveDraftInfo() {
 
       throw new Error(
 
-        `วันที่กล้องดับต้องไม่เกินวันที่รายงาน ` +
+        `วันที่พบปัญหาต้องไม่เกินวันที่รายงาน ` +
 
         formatRepairBE(orderReportDate)
 
@@ -2532,7 +2554,7 @@ function openRepairPrint(orderId) {
 
             <label>
 
-                วันที่กล้องดับ (พ.ศ.)
+                วันที่พบปัญหา (พ.ศ.)
 
             <input
 
@@ -2554,7 +2576,7 @@ function openRepairPrint(orderId) {
 
             <label>
 
-                เวลาที่กล้องดับ
+                เวลาที่พบปัญหา
 
                 <input
 
@@ -2846,6 +2868,16 @@ function openRepairPrint(orderId) {
 
             )}
 
+          {canAddToCurrentOrder && currentOrder && (
+            <ManualRepairPicker
+              key={currentOrder.id}
+              centerId={currentOrder.center_id}
+              units={orderUnits}
+              busy={busy}
+              onAdd={addManualCameras}
+            />
+          )}
+
           </section>
 
         )}
@@ -2869,6 +2901,8 @@ function openRepairPrint(orderId) {
             >
 
           <h2>รายการในใบแจ้งซ่อม</h2>
+
+          
 
           {canAddToCurrentOrder && (
 
@@ -3228,7 +3262,9 @@ function openRepairPrint(orderId) {
 
                           <span className="repair-order-unit-count">
 
-                            กล้องดับ {unit.down_camera_count} ตัว
+                            {manualCount(unit)>0
+      ? `แจ้งซ่อม ${repairCount(unit)} ตัว · Offline ${unit.down_camera_count} · เพิ่มเอง ${manualCount(unit)}`
+      : `กล้องดับ ${unit.down_camera_count} ตัว`}
 
                           </span>
 
@@ -3267,9 +3303,9 @@ function openRepairPrint(orderId) {
 
                       {/* แถวล่าง: รายชื่อกล้องแบบพับ/ขยาย */}
 
-                      {Array.isArray(unit.camera_snapshot) &&
+                      {Array.isArray(repairCameras(unit)) &&
 
-                        unit.camera_snapshot.length > 0 && (
+                        repairCameras(unit).length > 0 && (
 
                           <details
 
@@ -3283,7 +3319,7 @@ function openRepairPrint(orderId) {
 
                               <span>
 
-                                รายชื่อกล้องที่แจ้งซ่อม ({unit.camera_snapshot.length} ตัว)
+                                รายชื่อกล้องที่แจ้งซ่อม ({repairCameras(unit).length} ตัว)
 
                               </span>
 
@@ -3291,7 +3327,7 @@ function openRepairPrint(orderId) {
 
                             <div className="repair-camera-snapshot-content">
 
-                              {unit.camera_snapshot.map((camera, index) => (
+                              {repairCameras(unit).map((camera, index) => (
 
                                 <div
 
@@ -3310,6 +3346,11 @@ function openRepairPrint(orderId) {
                                   <small>
 
                                     IP: {camera.ip || '-'}
+      {camera.source==='manual'&&(
+        <span style={{display:'block',color:'#f8bb64'}}>
+          แจ้งเอง: {camera.reason}
+        </span>
+      )}
 
                                   </small>
 

@@ -6,6 +6,7 @@ import { supabase } from '../lib/supabase'
 import './TechnicianRepair.css'
 import { formatMemberPhone } from './Users'
 import CctvRepairPrint from './daily/CctvRepairPrint'
+import {repairCount,manualCount,repairCameras} from './daily/repairCameraHelpers'
 // VSS_REPAIR_PHOTOS_V1
 import RepairPhotoPanel from './daily/RepairPhotoPanel'
 import CenterRepairEvidence from './daily/CenterRepairEvidence' // VSS_REPAIR_PHOTOS_V6
@@ -574,7 +575,7 @@ export default function TechnicianRepair({ profile, repairLink, onRepairLinkCons
           const chunk = ids.slice(i, i + REPORT_UNITS_BATCH)
           const { data, error: err } = await supabase
             .from('cctv_repair_order_units')
-            .select('order_id, unit_label, down_camera_count')
+            .select('order_id, unit_label, down_camera_count, repair_camera_count')
             .in('order_id', chunk)
             .order('sort_order', { ascending: true, nullsFirst: false })
             .order('id')
@@ -646,8 +647,8 @@ export default function TechnicianRepair({ profile, repairLink, onRepairLinkCons
       })
       const baseHeaders = [
         ['ลำดับ', 6], ['เลขใบงาน', 15], ['ศูนย์', 18], ['วันที่แจ้ง', 18],
-        ['วันที่กล้องดับ', 18], ['กำหนด SLA 72 ชม.', 18], ['สถานะ', 13], ['วันที่ซ่อมเสร็จ', 18],
-        ['ช่างผู้ปฏิบัติงาน', 19], ['กล้องดับ (ตัว)', 11], ['ใช้งานได้ (ตัว)', 12], ['ยังใช้ไม่ได้ (ตัว)', 14],
+        ['วันที่พบปัญหา', 18], ['กำหนด SLA 72 ชม.', 18], ['สถานะ', 13], ['วันที่ซ่อมเสร็จ', 18],
+        ['ช่างผู้ปฏิบัติงาน', 19], ['กล้องที่ต้องซ่อม (ตัว)', 11], ['ใช้งานได้ (ตัว)', 12], ['ยังใช้ไม่ได้ (ตัว)', 14],
         ['ผล SLA', 13],
         ['ปัญหา', 42], ['วิธีแก้', 48],
       ]
@@ -965,7 +966,7 @@ export default function TechnicianRepair({ profile, repairLink, onRepairLinkCons
         
 
 
-        const downFromUnits = order.reportUnits.reduce((s, x) => s + (Number(x.down_camera_count) || 0), 0)
+        const downFromUnits = order.reportUnits.reduce((s, x) => s + (repairCount(x) || 0), 0)
         const completed = order.status === 'closed'
         const values = [
           rowIndex + 1,
@@ -1071,9 +1072,12 @@ export default function TechnicianRepair({ profile, repairLink, onRepairLinkCons
         id,
         unit_label,
         down_camera_count,
+        repair_camera_count,
+        manual_camera_count,
         latitude,
         longitude,
-        camera_snapshot
+        camera_snapshot,
+        manual_camera_snapshot
       `)
       .eq('order_id', id)
       .order('sort_order', { ascending: true, nullsFirst: false })
@@ -1485,7 +1489,7 @@ useEffect(()=>{
 
       const count = rows.reduce(
         (n, x) =>
-          n + Number(x.down_camera_count || 0),
+          n + repairCount(x),
         0
       )
 
@@ -1689,8 +1693,8 @@ useEffect(()=>{
       good + bad !== down
     ) {
       setModalError(
-        'จำนวนกล้องดับต้องตรงกับใบงาน และใช้งานได้ + ' +
-        'ไม่ได้ต้องเท่ากับจำนวนกล้องดับ'
+        'จำนวนกล้องที่ต้องซ่อมต้องตรงกับใบงาน และใช้งานได้ + ' +
+        'ไม่ได้ต้องเท่ากับจำนวนกล้องที่ต้องซ่อม'
       )
       return
     }
@@ -2409,7 +2413,7 @@ useEffect(()=>{
           <div className="tech-filter-bottom">
             <span>
               กรองด้วย <strong>วันที่ส่งแจ้งซ่อม</strong>
-              {' '}ไม่ใช่วันที่กล้องดับ
+              {' '}ไม่ใช่วันที่พบปัญหา
             </span>
 
             <button
@@ -2621,7 +2625,7 @@ useEffect(()=>{
                   </div>
 
                   <div>
-                    <small>วันเวลาที่กล้องดับ</small>
+                    <small>วันเวลาที่พบปัญหา</small>
                     <strong>
                       {formatDate(outageAt)}
                     </strong>
@@ -2663,8 +2667,11 @@ useEffect(()=>{
                         </strong>
 
                         <span>
-                          กล้องดับ{' '}
-                          {u.down_camera_count ?? 0} ตัว
+                          {manualCount(u)>0?'แจ้งซ่อม':'กล้องดับ'}{' '}
+                          {repairCount(u)} ตัว
+      {manualCount(u)>0&&(
+        <small> · เพิ่มเอง {manualCount(u)}</small>
+      )}
                         </span>
                       </div>
 
@@ -2674,16 +2681,16 @@ useEffect(()=>{
                         Long: {u.longitude ?? '-'}
                       </small>
 
-                      {Array.isArray(u.camera_snapshot) &&
-                        u.camera_snapshot.length > 0 && (
+                      {Array.isArray(repairCameras(u)) &&
+                        repairCameras(u).length > 0 && (
                           <details className="tech-unit-camera-details">
                             <summary>
                               รายชื่อกล้องที่แจ้งซ่อม
-                              {' '}({u.camera_snapshot.length} ตัว)
+                              {' '}({repairCameras(u).length} ตัว)
                             </summary>
 
                             <div className="tech-unit-camera-list">
-                              {u.camera_snapshot.map(
+                              {repairCameras(u).map(
                                 (cam, i) => (
                                   <div
                                     key={`${cam.ip || 'camera'}-${i}`}
@@ -2697,6 +2704,11 @@ useEffect(()=>{
 
                                     <small>
                                       IP: {cam.ip || '-'}
+      {cam.source==='manual'&&(
+        <span style={{display:'block',color:'#f8bb64'}}>
+          แจ้งเอง: {cam.reason}
+        </span>
+      )}
                                     </small>
                                   </div>
                                 )
@@ -2747,7 +2759,7 @@ useEffect(()=>{
                     </p>
 
                     <p>
-                      <b>กล้องดับ:</b>{' '}
+                      <b>กล้องที่ต้องซ่อม:</b>{' '}
                       {current.repair_down_count ?? '-'} ตัว
                       {' · '}
                       <b>ใช้งานได้:</b>{' '}
@@ -2936,7 +2948,7 @@ useEffect(()=>{
                   <p className="tech-muted">
                     {modalOrder.center_name_snapshot}
                     {' · '}
-                    กล้องดับ {modalCount} ตัว
+                    กล้องที่ต้องซ่อม {modalCount} ตัว
                   </p>
 
                   <label>
@@ -2970,7 +2982,7 @@ useEffect(()=>{
 
                   <div className="tech-form-grid three">
                     <label>
-                      3. กล้องที่ดับ (ตัว)
+                      3. กล้องที่ต้องซ่อม (ตัว)
                       <input
                         value={form.down}
                         readOnly

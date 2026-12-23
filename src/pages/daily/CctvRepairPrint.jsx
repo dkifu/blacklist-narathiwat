@@ -286,7 +286,7 @@ export default function CctvRepairPrint({
 
   const totalDown = safeUnits.reduce(
     (sum, unit) =>
-      sum + Number(unit.down_camera_count || 0),
+      sum + Number(unit.repair_camera_count ?? unit.down_camera_count ?? 0),
     0
   )
 
@@ -686,9 +686,12 @@ const shareRepairLine = async () => {
                 const offlineIps = [
                   ...new Set(
                     (
-                      Array.isArray(unit.camera_snapshot)
-                        ? unit.camera_snapshot
-                        : []
+                      [
+                        ...(Array.isArray(unit.camera_snapshot)
+                          ? unit.camera_snapshot : []),
+                        ...(Array.isArray(unit.manual_camera_snapshot)
+                          ? unit.manual_camera_snapshot : [])
+                      ]
                     )
                       .map(camera =>
                         String(camera?.ip || '').trim()
@@ -755,7 +758,7 @@ const shareRepairLine = async () => {
                             )}
 
                         <span className="rp-mini-unit-down">
-                            ดับ {unit.down_camera_count ?? 0} ตัว
+                            ดับ {unit.repair_camera_count ?? unit.down_camera_count ?? 0} ตัว
                         </span>
                       </div>
                     </div>

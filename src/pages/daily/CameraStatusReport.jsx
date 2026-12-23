@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom'
 import { Building, Waypoints, Settings2 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import './CameraStatusReport.css'
+import ZabbixModeGate from './zabbix/ZabbixModeGate'
 
 const AGENT_URL = 'http://127.0.0.1:8765'
 
@@ -5838,32 +5839,9 @@ export default function CameraStatusReport(props) {
   if (showCentralDashboard) {
     return (
       <>
-        {/* Admin / Supervisor ต้องเลือกกลับไปศูนย์อื่นได้ */}
-        {isManager && (
-          <div className="csr-root csr-central-center-picker">
-            <label>
-              <span>เลือกศูนย์</span>
-
-              <select
-                value={selectedCenterId}
-                onChange={e =>
-                  setSelectedCenterId(e.target.value)
-                }
-              >
-                {allCenters.map(center => (
-                  <option
-                    key={center.id}
-                    value={center.id}
-                  >
-                    {center.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        )}
-
-        <CameraAllCentersView />
+        <ZabbixModeGate onOpenRepair={props.onOpenRepair} shift={props.shift} profile={props.profile} centerId="10" centers={allCenters} onCenterChange={isManager ? setSelectedCenterId : undefined} alwaysShowCenter>
+          <CameraAllCentersView />
+        </ZabbixModeGate>
       </>
     )
   }
@@ -5873,12 +5851,20 @@ export default function CameraStatusReport(props) {
   // =========================================
 
   return (
-    <CameraStatusReportCenter
-      {...props}
-      initialCenterId={isManager ? selectedCenterId : undefined}
-      onCenterChange={
-        isManager ? setSelectedCenterId : undefined
-      }
-    />
+    <ZabbixModeGate
+      onOpenRepair={props.onOpenRepair}
+      shift={props.shift}
+      profile={props.profile}
+      centerId={isManager ? selectedCenterId : props.profile?.center_id}
+      centers={allCenters}
+      onCenterChange={isManager ? setSelectedCenterId : undefined}
+    >
+      <CameraStatusReportCenter
+        key={isManager ? selectedCenterId : props.profile?.center_id}
+        {...props}
+        initialCenterId={isManager ? selectedCenterId : undefined}
+        onCenterChange={isManager ? setSelectedCenterId : undefined}
+      />
+    </ZabbixModeGate>
   )
 }
