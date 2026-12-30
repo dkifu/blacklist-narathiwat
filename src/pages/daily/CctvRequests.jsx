@@ -1,3 +1,4 @@
+// CCTV_REQUEST_EXPORT_LOCATION_V1
 // CCTV_REQUESTS_FILTER_CLASSIFICATION_V1
 // CCTV_CASE_LAYOUT_LINE_FLAGS_V1
 // CCTV_REQUESTS_CASE_DELETE_V3
@@ -29,7 +30,8 @@ import './CctvRequests.css'
 import pdfWorker09 from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import CctvLprMonthlyReport, { normalizeLprReview } from './CctvLprMonthlyReport'
 import CctvRequestLineShare from './CctvRequestLineShare'
-import { Share2 } from 'lucide-react'
+import { Share2, FileSpreadsheet } from 'lucide-react'
+import { downloadCctvExcel, submittedForExcel } from './cctvRequestExcelExport'
 
 const BUCKET = 'cctv-request-assets'
 const LIMIT = 200 * 1024 * 1024
@@ -157,7 +159,7 @@ const issueKeys = msg => {
 const blankForm = (centerId) => ({
   center_id: centerId, report_date: todayTH(), shift:shiftNow(), network_type:'general', camera_ip:'',
   record_date:todayTH(),record_time:nowTH(),operator_name:'',event_type_code:'',alarm_source:'ใบคำร้อง',
-  event_date:todayTH(),event_time:nowTH(),event_description:'',national_cctv_unit:'',case_reference:'',cr_lpr_review:{},
+  event_date:todayTH(),event_time:nowTH(),event_description:'',event_location:null,national_cctv_unit:'',case_reference:'',cr_lpr_review:{},
 })
 
 const fileType = file => {
@@ -389,7 +391,8 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
     return ()=>entries.forEach(([,url])=>URL.revokeObjectURL(url))
   },[pendingAdds])
   const lprReviewDirty = JSON.stringify(normalizeLprReview(form.cr_lpr_review)) !== JSON.stringify(normalizeLprReview(active?.cr_lpr_review))
-  const useLprReview = (Number(form.event_type_code)===4&&lpaSubtype==='LPR') || Object.keys(active?.cr_lpr_review||{}).length>0
+  const automaticLocation = camera?.name ?? (String(form.camera_ip||'').trim()===String(active?.camera_ip||'').trim() ? active?.camera_name : '') ?? ''
+  const eventLocation = form.event_location ?? automaticLocation
   const canRenderLpr = saved && !lprReviewDirty && (pendingAdds.every(f=>f.file_type==='lpr_report') && pendingDeletes.length===0 && ['case_reference','report_date','shift','record_date','record_time','operator_name','event_type_code','alarm_source','event_date','event_time','event_description','national_cctv_unit','camera_ip'].every(k=>String(form[k]??'')===String(active?.[k]??''))) && Number(form.event_type_code) === 4 && lpaSubtype === 'LPR' && ['plate','face','overview'].every(k=>Boolean(lprSelections[k])) && new Set(Object.values(lprSelections)).size === 3 && ['plate','face','overview'].every(k=>lprSelections[k]===lprSavedSelections[k])
   const canGenerateLpr = !lprReadOnly && canRenderLpr && pendingAdds.length===0
   const clearIssue = k => setFieldIssues(old=>{if(!old[k])return old;const next={...old};delete next[k];return next})
@@ -859,41 +862,15 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
         const updated = await saveSubmittedRevision(payload)
         return updated
       }
-      let id
-      if(useLprReview){
-        const pLpa={p_case_id:active?.id||null,p_subtype:Number(form.event_type_code)===4?lpaSubtype:null,
-          p_plate_letters:lpaSubtype==='LPR'?plateLetters:null,p_plate_number:lpaSubtype==='LPR'?plateNumber:null,p_plate_province:lpaSubtype==='LPR'?plateProvince:null,
-          p_plate_image_id:lpaSubtype==='LPR'?(lprSelections.plate||null):null,p_face_image_id:lpaSubtype==='LPR'?(lprSelections.face||null):null,p_overview_image_id:lpaSubtype==='LPR'?(lprSelections.overview||null):null}
-        const response=await supabase.rpc('cr_save_draft_with_lpr_review',{p_payload:payload,p_lpa:pLpa,p_officer_ids:officerIds.slice(0,1),p_review:normalizeLprReview(form.cr_lpr_review)})
-        if(response.error)throw response.error
-        id=response.data
-        if(!id)throw new Error('ไม่ได้รับ ID เคส กรุณารีเฟรชรายการก่อนบันทึกซ้ำ')
-        setActive(prev=>({...prev,id,status:'draft',case_reference:manualNumber}))
-      }else{
-      const {data:draftId,error:saveError}=await supabase.rpc('cctv_request_save_draft_manual',payload)
-      if(saveError)throw saveError
-      id=draftId
-      if(!id)throw new Error('บันทึกเคสแล้วแต่ไม่ได้รับ ID กรุณารีเฟรชรายการก่อนลองใหม่')
-      // Retain the new ID even if either subsequent RPC fails; retry updates this draft.
+      // Save location and the existing draft/LPR/officer data in one transaction.
+      const pLpa={p_case_id:active?.id||null,p_subtype:Number(form.event_type_code)===4?lpaSubtype:null,
+        p_plate_letters:lpaSubtype==='LPR'?plateLetters:null,p_plate_number:lpaSubtype==='LPR'?plateNumber:null,p_plate_province:lpaSubtype==='LPR'?plateProvince:null,
+        p_plate_image_id:lpaSubtype==='LPR'?(lprSelections.plate||null):null,p_face_image_id:lpaSubtype==='LPR'?(lprSelections.face||null):null,p_overview_image_id:lpaSubtype==='LPR'?(lprSelections.overview||null):null}
+      const response=await supabase.rpc('cr_save_draft_with_location',{p_payload:payload,p_lpa:pLpa,p_officer_ids:officerIds.slice(0,1),p_review:normalizeLprReview(form.cr_lpr_review),p_event_location:form.event_location??null})
+      if(response.error)throw response.error
+      const id=response.data
+      if(!id)throw new Error('ไม่ได้รับ ID เคส กรุณารีเฟรชรายการก่อนบันทึกซ้ำ')
       setActive(prev=>({...prev,id,status:'draft',case_reference:manualNumber}))
-      // Store subtype and each sighting's 3 image references independently of other cases.
-      const { error:lpaSaveError } = await supabase.rpc('cctv_request_save_lpa_ai', {
-        p_case_id:id,
-        p_subtype:Number(form.event_type_code) === 4 ? lpaSubtype : null,
-        p_plate_letters:lpaSubtype === 'LPR' ? plateLetters : null,
-        p_plate_number:lpaSubtype === 'LPR' ? plateNumber : null,
-        p_plate_province:lpaSubtype === 'LPR' ? plateProvince : null,
-        p_plate_image_id:lpaSubtype === 'LPR' ? (lprSelections.plate || null) : null,
-        p_face_image_id:lpaSubtype === 'LPR' ? (lprSelections.face || null) : null,
-        p_overview_image_id:lpaSubtype === 'LPR' ? (lprSelections.overview || null) : null,
-      })
-      if(lpaSaveError) throw lpaSaveError
-      const {error:officerError}=await supabase.rpc('cctv_request_set_case_officers',{
-        p_case_id: id,
-        p_officer_ids: officerIds.slice(0, 1),
-      })
-      if(officerError)throw officerError
-      }
       const {data:updated,error:loadError}=await supabase.from('cctv_request_cases')
         .select('*').eq('id',id).single()
       if(loadError)throw loadError
@@ -943,7 +920,8 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
         for(const f of entries){uploaded.push(f.path);await uploadObject(f.file,f.path,setProgress)}
       }
       rpcStarted=true
-      const response=await supabase.rpc('cr_save_submitted_section',{
+      const response=await supabase.rpc(editingSubmitted==='incident'?'cr_save_incident_with_location':'cr_save_submitted_section',{
+        ...(editingSubmitted==='incident'?{p_event_location:form.event_location??null}:{}),
         p_case_id:active.id,p_expected_revision:active.cr_edit_revision,p_section:editingSubmitted,
         p_payload:editingSubmitted==='incident'?payload:{},
         p_lpa:['incident','lpr'].includes(editingSubmitted)?pLpa:{},
@@ -1379,6 +1357,17 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
     [caseLabel(c),c.camera_ip,c.camera_name,c.operator_name,c.event_description].some(v=>
       String(v||'').toLowerCase().includes(applied.search.toLowerCase()))
   ).sort((a,b)=>compareCaseReferences(a,b,canChooseCenter&&center===0)),[cases,applied.search,canChooseCenter,center])
+  const excelCases=useMemo(()=>submittedForExcel(visibleCases),[visibleCases])
+  const exportCaseExcel=async()=>{
+    if(busy||!listReady||filtersPending||!excelCases.length)return
+    setBusy('excel');setError('');setMessage('')
+    try{
+      const result=await downloadCctvExcel({supabase,items:excelCases,filters:applied,centerNames:CENTER_NAMES,
+        filename:`CCTV_REQUESTS_${safeName(CENTER_NAMES[center]||'ALL')}_${caseArchivePeriod(applied)}.xlsx`,saveBlob})
+      setMessage(`ส่งออก Excel ${result.count} เคสสำเร็จ${result.missingRequester?` · ไม่พบชื่อผู้ขอ ${result.missingRequester} เคส`:''}`)
+    }catch(e){setError('ส่งออก Excel ไม่สำเร็จ: '+errMessage(e))}
+    finally{setBusy('')}
+  }
   const fileBytes=revisionFiles.reduce((n,f)=>n+Number(f.file_size_bytes),0)
   const evidenceImages = caseFiles.filter(f => f.file_type === 'image' || f.file_type === 'lpr_report')
   const evidenceIndex = evidenceImages.findIndex(f => f.id === evidenceViewerId)
@@ -1491,6 +1480,7 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
           <span className="cr-muted" role="status">{filtersPending?'เปลี่ยนตัวกรองแล้ว กรุณากดโหลดเคส':`ช่วงที่โหลด: ${casePeriodLabel(applied)}`}{!filterBounds?' · กรุณาระบุช่วงวันที่ให้ถูกต้อง':''}</span>
           <button type="button" className="cr-btn" onClick={()=>setFilters(defaultCaseFilters(filters.center))}>ล้างตัวกรอง</button>
           <button type="button" className="cr-btn cr-primary" disabled={!filterBounds} onClick={applyFilters}><RefreshCw size={15}/> โหลดเคส</button>
+          <button type="button" className="cr-btn cr-excel-button" disabled={Boolean(busy)||!listReady||filtersPending||!excelCases.length} onClick={exportCaseExcel}><FileSpreadsheet size={15}/> {busy==='excel'?'กำลังสร้าง Excel...':`Excel (${listReady?excelCases.length:0} เคส)`}</button>
           <button type="button" className="cr-btn" disabled={!listReady||filtersPending||!visibleCases.length} onClick={()=>downloadZip(visibleCases)}><FileArchive size={15}/> ZIP ({listReady?visibleCases.length:0} เคส)</button>
         </div>
       </fieldset>
@@ -1608,6 +1598,11 @@ export default function CctvRequests({profile,caseLink,onCaseLinkConsumed}) {
 
         <Field label="IP Address กล้อง" required issue={fieldIssues.camera_ip}><div className="cr-input-icon"><input disabled={incidentReadOnly} value={form.camera_ip||''} onChange={e=>{++cameraSeq.current;setField('camera_ip',e.target.value);setCamera(null)}} onBlur={findCamera} placeholder="10.x.x.x"/>{!incidentReadOnly&&<button type="button" title="ค้นหากล้อง" onClick={findCamera}><Camera size={16}/></button>}</div></Field>
         <Field label="พิกัดจากทะเบียนกล้อง"><div className="cr-coordinates">Lat {camera?.latitude ?? (form.camera_ip===active?.camera_ip ? form.latitude : null) ?? '-'} · Long {camera?.longitude ?? (form.camera_ip===active?.camera_ip ? form.longitude : null) ?? '-'}</div></Field>
+        <Field label="บริเวณที่เกิดเหตุ">
+          <input type="text" maxLength={500} disabled={incidentReadOnly} value={eventLocation}
+            onChange={e=>setField('event_location',e.target.value)}/>
+          <small className="cr-location-hint">ดึงชื่อจากทะเบียนกล้องอัตโนมัติ สามารถแก้ไขให้ตรงกับบริเวณที่เกิดเหตุจริงได้</small>
+        </Field>
         <Field label="รายละเอียดเหตุการณ์"><textarea disabled={incidentReadOnly} rows="3" value={form.event_description||''} onChange={e=>setField('event_description',e.target.value)}/></Field>
       </div>{camera&&<div className="cr-note">กล้อง: {camera.name} / {camera.service_box||'-'} {camera.latitude==null||camera.longitude==null?' — พิกัดยังไม่ครบ':''}</div>}
 
